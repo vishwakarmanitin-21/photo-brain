@@ -1,5 +1,4 @@
 import os
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
 from app.ui.review_view import ReviewView
+from qt_photo_folder import photo_folder
 
 
 def _photo(folder, pid, score):
@@ -27,7 +27,7 @@ class CompareDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_best_is_the_highest_quality_photo(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with photo_folder() as folder:
             photos = [_photo(folder, "a", 0.4), _photo(folder, "b", 0.6)]
             dlg = CompareDialog(photos, image_px=100)
             self.addCleanup(dlg.deleteLater)
@@ -36,7 +36,7 @@ class CompareDialogTests(unittest.TestCase):
             self.assertEqual({"a", "b"}, {p.photo.id for p in dlg._panels})
 
     def test_setting_verdict_writes_to_photo(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with photo_folder() as folder:
             photos = [_photo(folder, "a", 0.5), _photo(folder, "b", 0.4)]
             dlg = CompareDialog(photos, image_px=100)
             self.addCleanup(dlg.deleteLater)
@@ -52,7 +52,7 @@ class CompareIntegrationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_changes_reflect_in_grid_and_are_undoable(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with photo_folder() as folder:
             rv = ReviewView()
             self.addCleanup(rv.deleteLater)
             photos = [_photo(folder, "a", 0.5), _photo(folder, "b", 0.4)]

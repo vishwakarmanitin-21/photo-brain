@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -108,14 +109,20 @@ class HardeningTests(unittest.TestCase):
             deep = os.path.join(folder, *["deep_segment_" + "x" * 40] * 6)
             self.assertGreater(len(deep), 260)
             os.makedirs(extended_path(deep), exist_ok=True)
+            top = os.path.join(folder, os.path.relpath(deep, folder).split(os.sep)[0])
 
-            src = _write_image(folder, "src.jpg")
-            dest = os.path.join(deep, "dest.jpg")
-            final = move_no_overwrite(src, dest)
+            try:
+                src = _write_image(folder, "src.jpg")
+                dest = os.path.join(deep, "dest.jpg")
+                final = move_no_overwrite(src, dest)
 
-            self.assertEqual(dest, final)
-            self.assertTrue(os.path.isfile(extended_path(dest)))
-            self.assertFalse(os.path.isfile(src))
+                self.assertEqual(dest, final)
+                self.assertTrue(os.path.isfile(extended_path(dest)))
+                self.assertFalse(os.path.isfile(src))
+            finally:
+                # TemporaryDirectory cannot delete a tree this deep when Windows'
+                # own long-path setting is off (the default), so remove it here.
+                shutil.rmtree(extended_path(top))
 
     def test_scan_survives_file_vanishing_mid_hash(self):
         with tempfile.TemporaryDirectory() as folder:

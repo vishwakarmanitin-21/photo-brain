@@ -1,7 +1,6 @@
 """FEAT-07: full-size viewer (fit / 100% / zoom / pan, ←/→, K/A/D, Ctrl+Z),
 the shared zoom-pan panel, Compare's linked zoom, and Ctrl+wheel tile size."""
 import os
-import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -19,6 +18,7 @@ from app.ui.compare_dialog import CompareDialog
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.review_view import ReviewView
 from app.ui.zoom_pan_view import ZoomPanView
+from qt_photo_folder import photo_folder
 
 
 def _app():
@@ -140,7 +140,7 @@ class PhotoViewerTests(unittest.TestCase):
         cls.app = _app()
 
     def test_navigate_decide_undo_and_zoom(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             photos = [_photo(_jpeg(d, f"{i}.jpg", color=(40 * i, 90, 90)), f"p{i}") for i in range(3)]
             decided, undone = [], []
             viewer = PhotoViewer(photos, 1, on_verdict=lambda p, v: decided.append((p.id, v)),
@@ -182,7 +182,7 @@ class ReviewIntegrationTests(unittest.TestCase):
         return rv, photos
 
     def test_double_click_opens_the_viewer_on_that_photo(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             rv, photos = self._view(d)
             opened = []
 
@@ -203,7 +203,7 @@ class ReviewIntegrationTests(unittest.TestCase):
             self.assertEqual("p2", rv._selected_photo_id)      # grid follows the viewer
 
     def test_viewer_decision_counts_and_undoes_like_a_tile_decision(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             rv, photos = self._view(d)
             rv._reset_verdict_history()
             rv._viewer_set_verdict(photos[1], Verdict.DELETE)
@@ -213,7 +213,7 @@ class ReviewIntegrationTests(unittest.TestCase):
             self.assertEqual(Verdict.REVIEW, photos[1].verdict)
 
     def test_ctrl_wheel_on_the_grid_changes_tile_size(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             rv, _ = self._view(d)
             before = rv._zoom_slider.value()
             ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
@@ -222,7 +222,7 @@ class ReviewIntegrationTests(unittest.TestCase):
             self.assertGreater(rv._zoom_slider.value(), before)
 
     def test_space_in_the_search_box_types_instead_of_opening(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             rv, _ = self._view(d)
             rv.resize(1800, 800)
             rv.show()
@@ -242,7 +242,7 @@ class CompareLinkedZoomTests(unittest.TestCase):
         cls.app = _app()
 
     def test_zooming_one_photo_zooms_the_others_and_fetches_full_size(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             photos = [_photo(_jpeg(d, f"{i}.jpg"), f"p{i}") for i in range(3)]
             dlg = CompareDialog(photos, image_px=300)
             self.addCleanup(dlg.deleteLater)
@@ -256,7 +256,7 @@ class CompareLinkedZoomTests(unittest.TestCase):
 
     def test_close_button_is_present(self):
         from PySide6.QtWidgets import QDialogButtonBox
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             dlg = CompareDialog([_photo(_jpeg(d, "a.jpg"), "a"), _photo(_jpeg(d, "b.jpg"), "b")], image_px=200)
             self.addCleanup(dlg.deleteLater)
             boxes = dlg.findChildren(QDialogButtonBox)

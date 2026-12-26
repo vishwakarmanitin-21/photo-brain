@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.core.ranking_eval import LabelStore, labels_path
 from app.ui.ranking_label_window import RankingLabelWindow
+from qt_photo_folder import photo_folder
 
 
 def _shot(folder, name, when, color):
@@ -38,7 +39,7 @@ class LabelWindowTests(unittest.TestCase):
         return False
 
     def test_label_a_burst_and_save(self):
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as local:
+        with photo_folder() as root, tempfile.TemporaryDirectory() as local:
             _shot(root, "b1.jpg", "2024:08:13 07:12:00", (200, 40, 40))
             _shot(root, "b2.jpg", "2024:08:13 07:12:04", (40, 200, 40))
             _shot(root, "b3.jpg", "2024:08:13 07:12:09", (40, 40, 200))
@@ -77,7 +78,7 @@ class LabelWindowTests(unittest.TestCase):
     def test_arrow_keys_move_the_selection_even_when_the_scroll_area_has_focus(self):
         # Reported 2026-10-11: arrows did nothing — the scroll area had keyboard
         # focus and used them to scroll.
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as local:
+        with photo_folder() as root, tempfile.TemporaryDirectory() as local:
             for i in range(6):
                 _shot(root, f"s{i}.jpg", f"2024:08:13 07:12:0{i}", (40 * i, 90, 90))
             with patch.dict(os.environ, {"LOCALAPPDATA": local}):
@@ -104,7 +105,7 @@ class LabelWindowTests(unittest.TestCase):
                 window.dirty = False
 
     def test_resume_starts_at_first_unlabelled_page(self):
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as local:
+        with photo_folder() as root, tempfile.TemporaryDirectory() as local:
             for i in range(2):  # two bursts, far apart
                 _shot(root, f"x{i}a.jpg", f"2024:08:1{i} 07:00:00", (200, 40, 40))
                 _shot(root, f"x{i}b.jpg", f"2024:08:1{i} 07:00:03", (40, 200, 40))

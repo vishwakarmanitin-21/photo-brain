@@ -1,7 +1,6 @@
 """UX-20: Compare decodes in the background, shows phone portraits upright,
 handles formats Qt cannot read, and sizes its images to the screen."""
 import os
-import tempfile
 import time
 import unittest
 
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.models import Photo, Verdict
 from app.ui.compare_dialog import MAX_IMAGE_PX, MIN_IMAGE_PX, CompareDialog, fit_image_px
 from app.ui.image_loading import load_bounded_image
+from qt_photo_folder import photo_folder
 
 
 def _portrait(folder, name):
@@ -41,7 +41,7 @@ class CompareUx20Tests(unittest.TestCase):
         return cond()
 
     def test_panels_fill_in_upright_from_background_decode(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             photos = [_photo(_portrait(d, "a.jpg"), "a"), _photo(_portrait(d, "b.jpg"), "b")]
             dlg = CompareDialog(photos, image_px=200)
             self.addCleanup(dlg.deleteLater)
@@ -52,7 +52,7 @@ class CompareUx20Tests(unittest.TestCase):
             self.assertLess(pm.width(), pm.height())   # portrait, not sideways
 
     def test_unreadable_file_says_so(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             bad = os.path.join(d, "bad.jpg")
             with open(bad, "wb") as fh:
                 fh.write(b"not an image")
@@ -64,7 +64,7 @@ class CompareUx20Tests(unittest.TestCase):
         # A format Qt has no plugin for goes through Pillow; simulate with a
         # path Qt reads but force the fallback by calling it directly.
         from app.ui.image_loading import _load_via_pil
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             img = _load_via_pil(_portrait(d, "p.jpg"), 100)
             self.assertFalse(img.isNull())
             self.assertLess(img.width(), img.height())
@@ -76,7 +76,7 @@ class CompareUx20Tests(unittest.TestCase):
         self.assertEqual(fit_image_px(4, 1920, 1040), fit_image_px(8, 1920, 1040))  # >4 scrolls
 
     def test_shared_loader_bounds_and_rotates(self):
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             img = load_bounded_image(_portrait(d, "q.jpg"), 100)
             self.assertEqual((75, 100), (img.width(), img.height()))
 
@@ -93,7 +93,7 @@ class CompareCloseEarlyTests(unittest.TestCase):
     def test_closing_before_images_load_is_harmless(self):
         import gc
         from PySide6.QtCore import QThreadPool
-        with tempfile.TemporaryDirectory() as d:
+        with photo_folder() as d:
             photos = [_photo(_portrait(d, f"{i}.jpg"), str(i)) for i in range(4)]
             for _ in range(3):
                 dlg = CompareDialog(photos, image_px=150)

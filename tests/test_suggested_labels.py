@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.core.ranking_eval import LabelStore, Moment, labels_path, suggestion_agreement
 from app.ui.ranking_label_window import RankingLabelWindow
+from qt_photo_folder import photo_folder
 
 
 class SuggestionStoreTests(unittest.TestCase):
@@ -72,7 +73,7 @@ class SuggestionWindowTests(unittest.TestCase):
         return cond()
 
     def test_suggested_burst_comes_first_prefilled_and_confirmed_by_enter(self):
-        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as local:
+        with photo_folder() as root, tempfile.TemporaryDirectory() as local:
             for i in range(3):   # three bursts on different days
                 _shot(root, f"d{i}a.jpg", f"2024:08:1{i} 07:00:00", (200, 40, 40))
                 _shot(root, f"d{i}b.jpg", f"2024:08:1{i} 07:00:04", (40, 200, 40))
