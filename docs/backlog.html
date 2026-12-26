@@ -707,7 +707,7 @@
       <h3>Waiting on Nitin</h3>
       <ul>
         <li><b>(10 Oct) Add a "does this look like a good photo" model? (RANK-09)</b> Options: <i>none</i> (download stays ~120 MB; ranking stays "junk filter + faces"), <i>small</i> (~20–30 MB extra; a modest gain on composition/light), or <i>CLIP-based</i> (~150–350 MB extra; the biggest gain, and it also enables same-moment grouping, content search and learning your taste). All run offline. <b>Recommendation: CLIP-based</b> — it is the only option that makes "shortlist my best photos" work on scenery, and its extra uses pay for the download size. Decide after RANK-01 so the gain can be measured.</li><li><b>(10 Oct) Hold the public launch until the ranking is measured?</b> Recommendation: yes — ADOPT-04/05/07 wait for RANK-01–06.</li>
-        <li><b>Check Claude's 30 suggested bursts, then label more (~10 min for the 30)</b> (vault task T-137) — run <code>venv\Scripts\python scripts\label_photos.py "D:\OneDrive\Pictures\Camera Roll"</code>; the suggested bursts come first, marked "Claude's pick". Change anything you disagree with and press Enter. Only confirmed pages count.</li>
+        <li><b>Check Claude's 30 suggested bursts, then label more (~10 min for the 30)</b> (vault task T-137) — run <code>venv\Scripts\python scripts\label_photos.py "D:\OneDrive\Pictures\Camera Roll"</code>; the suggested bursts come first, marked "Claude's pick". Change anything you disagree with and press Enter. Only confirmed pages count. <b>On the new PC</b> the first opening downloads about 770 newer photos (3 GB) from OneDrive, so give it a few minutes.</li>
       </ul>
     </div>
   </div>
@@ -1671,6 +1671,22 @@ const ITEMS = [
     createdAt: "2026-10-10",
   },
   {
+    id: "UX-26",
+    title: "Photos kept only in OneDrive are downloaded without warning when you scan",
+    status: "open",
+    priority: "P2",
+    severity: "Medium",
+    category: "ux",
+    kind: "bug",
+    effort: "S (~1 day)",
+    plainSummary: "Windows can keep photos in OneDrive's cloud and show them as if they were on the PC. Scanning such a folder makes Windows download every photo, and PhotoBrain says nothing about it.",
+    benefit: "Before a scan: 'N photos (X GB) are only in OneDrive and will be downloaded'. Then you can choose.",
+    ifIgnored: "A first scan of a big library can look stuck for a long time and quietly fill the disk or use up a data plan.",
+    summary: "Found 2026-12-26 on Nitin's new PC: 10,179 of 10,182 files in the Camera Roll are online-only (photos alone 48.7 GB). From code reading, not from running a scan: `compute_hashes` opens every file, which makes OneDrive fetch it, and nothing in app/ reads the file attributes. Fix: after `collect_files`, count files whose `st_file_attributes` has RECALL_ON_DATA_ACCESS (0x400000), RECALL_ON_OPEN (0x40000) or OFFLINE (0x1000) — reading attributes does not download — and show the count and size before starting. The label window (RANK-01) has the same gap: it reads the capture time of photos not in its date cache.",
+    files: ["app/core/scanner.py:30-60", "app/core/ranking_eval.py (index_root)"],
+    createdAt: "2026-12-26",
+  },
+  {
     id: "UX-25",
     title: "Photo cards change height as images arrive, so rows jump",
     status: "open",
@@ -2310,6 +2326,40 @@ const ITEMS = [
     createdAt: "2026-07-11",
     shippedAt: "2026-07-11",
     shippedBy: "backlog row marked shipped in 10373b4",
+  },
+  {
+    id: "TEST-04",
+    title: "GitHub's test run fails at random because tests delete photos that are still loading",
+    status: "shipped",
+    priority: "P2",
+    severity: "Medium",
+    category: "testing",
+    kind: "bug",
+    effort: "S (~1 day)",
+    verified: true,
+    summary: "The Tests run failed on 10 and 11 Oct (`test_close_button_is_present`, WinError 32) and stayed red. Compare, the viewer and the label window decode photos on Qt's shared thread pool; several tests deleted their temp folder without waiting. Separately, `test_move_no_overwrite_handles_paths_beyond_max_path` failed 6 of 6 on a PC with Windows' long-path setting off: the app's move worked, the test's own clean-up could not.",
+    files: ["tests/qt_photo_folder.py", "tests/test_hardening.py"],
+    createdAt: "2026-12-26",
+    shippedAt: "2026-12-26",
+    shippedBy: "52ac524",
+    updatedAt: "2026-12-26",
+    shipNote: "Shared `photo_folder()` helper waits for background loads; used in the 5 test files that open those windows. MEASURED with loading slowed to 0.4 s: old tests 3 errors of 5, new tests 0 of 5. Full suite 367 OK on Python 3.13. Test code only. GitHub's own run is checked only after the next push.",
+  },
+  {
+    id: "TEST-05",
+    title: "The weekly check that the packaged app still starts is switched off",
+    status: "open",
+    priority: "P3",
+    severity: "Low",
+    category: "testing",
+    kind: "tech",
+    effort: "S (~1 day)",
+    plainSummary: "Once a week GitHub built the downloadable app and checked that it opens. GitHub switches such jobs off after 60 quiet days, and it did so in December.",
+    benefit: "A broken download is noticed within a week.",
+    ifIgnored: "Nothing breaks now: no new version is being released. It must be on again before the next release.",
+    summary: "`gh workflow list --all` on 2026-12-26: 'Frozen Windows build' = disabled_inactivity. The last run (14 Dec UTC) passed. To switch it on: `gh workflow enable \"Frozen Windows build\"`, once new commits are pushed. It goes off again after 60 days without a commit.",
+    files: [".github/workflows/frozen-build.yml"],
+    createdAt: "2026-12-26",
   },
   {
     id: "TEST-03",
