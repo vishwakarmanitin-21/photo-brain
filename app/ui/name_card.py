@@ -15,7 +15,8 @@ from app.core.models import Face
 from app.ui import theme
 from app.ui.wrap_layout import WrapLayout
 
-RELATIONS = ("Me", "Wife", "Husband", "Son", "Daughter", "Mom", "Dad", "Brother", "Sister")
+RELATIONS = ("Me", "Wife", "Husband", "Son", "Daughter", "Mom", "Dad", "Brother", "Sister",
+             "Mother-in-law", "Father-in-law")
 _MORE_RELATIONS = ("Grandmother", "Grandfather", "Uncle", "Aunt", "Cousin", "Nephew", "Niece", "Friend")
 _FACE, _FACES, _GAP = 104, 3, 6
 _LONGEST = 40
