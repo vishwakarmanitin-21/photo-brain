@@ -43,6 +43,7 @@ class ScanWorker(QThread):
         self.face_min_confidence = face_min_confidence
         self.face_prints = face_prints
         self.with_videos = with_videos
+        self.can_read_faces = True      # known once the scan has begun
         self._cancelled = False
 
     def cancel(self):
@@ -67,6 +68,16 @@ class ScanWorker(QThread):
                 cleanup()
             except Exception:
                 pass
+
+    @staticmethod
+    def _check_face_tools() -> bool:
+        from app.core.faces import check_face_tools
+        try:
+            check_face_tools()
+            return True
+        except Exception:
+            log.exception("Faces can't be read on this PC; scanning without them")
+            return False
 
     def _discard_incomplete_session(self):
         """Remove the half-written session after a cancelled or failed scan.
@@ -117,6 +128,8 @@ class ScanWorker(QThread):
             face_min_confidence=self.face_min_confidence,
             face_prints=self.face_prints,
         )
+        if self.face_detection_enabled:
+            self.can_read_faces = self._check_face_tools()
         result = analyze(files, options, hooks, self._is_cancelled)
         if result is None or self._cancelled:
             return False

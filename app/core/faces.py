@@ -882,6 +882,20 @@ def _analyze_picture(img, filepath: str, with_prints: bool) -> dict:
     return result
 
 
+def check_face_tools() -> None:
+    """Raises if faces can't be read on this PC or in this package.
+
+    A single photo that fails is only logged, so without this a missing part looks like
+    a folder in which nobody is in any photo.
+    """
+    blank = np.full((256, 256, 3), 128, np.uint8)
+    _detect_region(_get_detector(), blank, 0, 0, 256)
+    mp = load_mediapipe()
+    _get_landmarker().detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=blank))
+    if can_match_faces():
+        _get_matcher()
+
+
 def cleanup():
     """Release all model resources across every thread that created one."""
     with _instances_lock:

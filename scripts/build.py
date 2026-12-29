@@ -80,7 +80,12 @@ def verify():
     if not dll_found:
         print("WARNING: libmediapipe.dll not found — mediapipe may not work at runtime")
 
-    print("Verification passed: PhotoBrain.exe found")
+    # A missing part doesn't stop the app: it just never finds a face. So ask the finished app itself.
+    if subprocess.run([exe_path, "--check"], timeout=120).returncode != 0:
+        print("ERROR: the packaged app can't read faces (is something mediapipe needs excluded in the spec?)")
+        sys.exit(1)
+
+    print("Verification passed: PhotoBrain.exe found, and it can read faces")
 
 
 if __name__ == "__main__":

@@ -28,8 +28,6 @@ a = Analysis(
         'mediapipe.tasks.python.vision',
         'mediapipe.tasks.python.core',
         'mediapipe.tasks.python.components',
-        'mediapipe.python',
-        'mediapipe.python._framework_bindings',
         'cv2',
         'numpy',
         'PIL',
@@ -52,7 +50,7 @@ a = Analysis(
     runtime_hooks=[],
     excludes=[
         'tkinter',
-        'matplotlib',
+        # Not matplotlib: mediapipe imports it, and without it no face is ever found.
         'pandas',
         'IPython',
         'jupyter',

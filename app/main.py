@@ -17,7 +17,22 @@ def _icon_path() -> str:
     return os.path.join(base, "assets", "photobrain.ico")
 
 
+def check() -> int:
+    """`PhotoBrain.exe --check`: 0 if everything a scan needs is in the package (used by scripts/build.py)."""
+    try:
+        from app.core.faces import check_face_tools, cleanup
+        check_face_tools()
+        cleanup()
+        return 0
+    except Exception as e:
+        if sys.stderr:      # none in the packaged app
+            print(f"Faces can't be read: {e!r}", file=sys.stderr)
+        return 1
+
+
 def main() -> int:
+    if "--check" in sys.argv[1:]:
+        return check()
     app = QApplication(sys.argv)
     app.setApplicationName("PhotoBrain")
     app.setOrganizationName("PhotoBrain")

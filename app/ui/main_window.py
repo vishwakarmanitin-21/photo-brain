@@ -337,6 +337,12 @@ class MainWindow(QMainWindow):
         log.info("Scan finished — showing the final check")
         self.final_check_view.reset()
         self._show_safely(self._load_final_check)
+        if not self.scan_worker.can_read_faces:
+            QMessageBox.warning(
+                self, "Faces were not checked",
+                "PhotoBrain couldn't look for faces, so it chose by focus and light only. "
+                "Closed eyes and your family were not considered.\n\n"
+                "Installing PhotoBrain again usually fixes this.")
 
     @Slot()
     def _on_continue_to_review(self):
