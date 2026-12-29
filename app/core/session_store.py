@@ -14,7 +14,7 @@ from app.core.models import (
 
 log = logging.getLogger("photobrain.session_store")
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS session (
@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS photos (
     subject_isolation REAL DEFAULT 0.0,
     expression_naturalness REAL DEFAULT 0.0,
     head_pose_frontal REAL DEFAULT 0.0,
+    face_sharpness REAL DEFAULT 0.0,
     exif_datetime TEXT,
     event_id TEXT,
     FOREIGN KEY (session_id) REFERENCES session(id)
@@ -163,6 +164,15 @@ MIGRATION_V6_TO_V7 = [
 # Migration from v7 to v8: add applied flag to clusters
 MIGRATION_V7_TO_V8 = [
     "ALTER TABLE clusters ADD COLUMN applied INTEGER DEFAULT 0",
+]
+
+# Migration from v8 to v9: add focus measured on the main faces
+MIGRATION_V8_TO_V9 = [
+    "ALTER TABLE photos ADD COLUMN face_sharpness REAL DEFAULT 0.0",
+    # Photos without a face are now scored on what applies to them (RANK-03), which
+    # stretches their score by 0.874/0.58. Older sessions must follow, or the junk
+    # bar that moved with it would flag photos that were fine.
+    "UPDATE photos SET quality_score = quality_score * 0.874 / 0.58 WHERE face_count = 0",
 ]
 
 
@@ -290,6 +300,17 @@ class SessionStore:
                     if "duplicate column" not in str(e).lower():
                         log.warning("Migration statement failed: %s", e)
             self._conn.commit()
+            version = 8
+
+        if version == 8:
+            log.info("Migrating database from v8 to v9 (add face sharpness)")
+            for sql in MIGRATION_V8_TO_V9:
+                try:
+                    self._conn.execute(sql)
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e).lower():
+                        log.warning("Migration statement failed: %s", e)
+            self._conn.commit()
 
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         self._conn.commit()
@@ -395,8 +416,8 @@ class SessionStore:
                     scan_order, face_count, face_area_ratio, face_distance,
                     eyes_open_score, smile_score, subject_isolation,
                     expression_naturalness, head_pose_frontal,
-                    exif_datetime, event_id)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    face_sharpness, exif_datetime, event_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 [
                     (p.id, session_id, p.filepath, p.filename, p.file_size,
                      p.sha256, p.phash, p.sharpness, p.brightness, p.quality_score,
@@ -405,7 +426,7 @@ class SessionStore:
                      p.face_count, p.face_area_ratio, p.face_distance.value,
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
-                     p.exif_datetime, p.event_id)
+                     p.face_sharpness, p.exif_datetime, p.event_id)
                     for p in photos
                 ],
             )
@@ -496,7 +517,7 @@ class SessionStore:
                    user_override=?, thumb_path=?, face_count=?, face_area_ratio=?,
                    face_distance=?, eyes_open_score=?, smile_score=?,
                    subject_isolation=?, expression_naturalness=?, head_pose_frontal=?,
-                   exif_datetime=?, event_id=?
+                   face_sharpness=?, exif_datetime=?, event_id=?
                    WHERE id=?""",
                 [
                     (p.sha256, p.phash, p.sharpness, p.brightness,
@@ -505,7 +526,7 @@ class SessionStore:
                      p.face_count, p.face_area_ratio, p.face_distance.value,
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
-                     p.exif_datetime, p.event_id, p.id)
+                     p.face_sharpness, p.exif_datetime, p.event_id, p.id)
                     for p in photos
                 ],
             )
@@ -727,6 +748,7 @@ class SessionStore:
             subject_isolation=row["subject_isolation"] or 0.0,
             expression_naturalness=row["expression_naturalness"] or 0.0,
             head_pose_frontal=row["head_pose_frontal"] or 0.0,
+            face_sharpness=row["face_sharpness"] or 0.0,
             exif_datetime=row["exif_datetime"],
             event_id=row["event_id"],
         )

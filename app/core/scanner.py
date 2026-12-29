@@ -9,8 +9,9 @@ from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistanc
 from app.core.hashing import compute_sha256, compute_phash, phash_and_gray
 from app.core.scoring import (
     score_photo, suggest_verdicts, rescore_with_faces, effective_keep_count,
-    compute_quality_score, _sharpness_from_gray,
+    compute_quality_score, score_lost_faces,
 )
+from app.core.sharpness import frame_sharpness
 from app.core.clustering import build_clusters, group_by_sha256
 from app.core import faces
 from app.core.faces import detect_faces, analyze_expressions, analyze_photo
@@ -83,7 +84,7 @@ def _fingerprint_score_one(filepath: str) -> tuple:
     phash, gray = phash_and_gray(filepath)
     if gray is None:
         return phash, 0.0, 0.0, 0.0
-    sharpness = _sharpness_from_gray(gray)
+    sharpness = frame_sharpness(gray)
     brightness = float(gray.mean())
     return phash, sharpness, brightness, compute_quality_score(sharpness, brightness)
 
@@ -245,6 +246,7 @@ def detect_and_analyze_faces(
                     "face_distance": "none", "subject_isolation": 0.0,
                     "eyes_open": 0.0, "smile": 0.0,
                     "expression_naturalness": 0.0, "head_pose_frontal": 0.0,
+                    "face_sharpness": 0.0,
                 }
 
             fd = FaceDistance(r["face_distance"])
@@ -258,6 +260,7 @@ def detect_and_analyze_faces(
                 p.smile_score = r["smile"]
                 p.expression_naturalness = r["expression_naturalness"]
                 p.head_pose_frontal = r["head_pose_frontal"]
+                p.face_sharpness = r.get("face_sharpness", 0.0)
                 p.quality_score = rescore_with_faces(p)
 
             if r["face_count"] > 0:
@@ -416,6 +419,10 @@ def assign_verdicts(
         members = cluster_photos.get(cluster.id, [])
         if not members:
             continue
+
+        score_lost_faces(members)
+        members.sort(key=lambda p: (-p.quality_score, p.filepath))
+        cluster.representative_photo_id = members[0].id
 
         # For exact-dup-only clusters, keep only 1 regardless of setting.
         # Otherwise start from the user's ceiling but trim it when the

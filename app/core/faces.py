@@ -18,6 +18,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from app.core.image_io import read_image
+from app.core.sharpness import face_sharpness
 
 log = logging.getLogger("photobrain.faces")
 
@@ -631,6 +632,7 @@ def analyze_photo(filepath: str) -> dict:
         "smile": 0.0,
         "expression_naturalness": 0.0,
         "head_pose_frontal": 0.0,
+        "face_sharpness": 0.0,
     }
     img = read_image(filepath)
     if img is None or img.shape[0] == 0 or img.shape[1] == 0:
@@ -653,6 +655,8 @@ def analyze_photo(filepath: str) -> dict:
         result["smile"] = smile
         result["expression_naturalness"] = natural
         result["head_pose_frontal"] = frontal
+        result["face_sharpness"] = face_sharpness(
+            cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _primary_faces(boxes))
     return result
 
 

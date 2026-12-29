@@ -56,6 +56,7 @@ class Photo:
     subject_isolation: float = 0.0
     expression_naturalness: float = 0.0
     head_pose_frontal: float = 0.0
+    face_sharpness: float = 0.0     # focus on the main faces; 0 = not measured
     exif_datetime: Optional[str] = None
     event_id: Optional[str] = None
 

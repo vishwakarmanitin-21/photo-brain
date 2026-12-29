@@ -57,7 +57,7 @@ def _user_version(path):
 
 
 class MigrationChainTests(unittest.TestCase):
-    """TEST-01: the v1→v8 migration chain must upgrade an old database in
+    """TEST-01: the v1→v9 migration chain must upgrade an old database in
     place without data loss."""
 
     def setUp(self):
@@ -92,7 +92,7 @@ class MigrationChainTests(unittest.TestCase):
         photo_cols = _columns(self.path, "photos")
         for col in ("face_count", "exif_datetime", "event_id", "face_distance",
                     "subject_isolation", "expression_naturalness",
-                    "head_pose_frontal"):
+                    "head_pose_frontal", "face_sharpness"):
             self.assertIn(col, photo_cols)
         self.assertIn("applied", _columns(self.path, "clusters"))
         session_cols = _columns(self.path, "session")

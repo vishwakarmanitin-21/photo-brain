@@ -115,7 +115,7 @@ class ExposureUsabilityGateTests(unittest.TestCase):
         ungated = (
             0.45 * (math.log(251.0) / math.log(SHARPNESS_REF + 1.0))
             + 0.13 * (1.0 - abs(160.0 - 128.0) / 128.0)
-        )
+        ) * (0.874 / 0.58)     # nobody in the photo: see RANK-03
         self.assertAlmostEqual(ungated, gated, places=12)
 
     def test_dim_but_visible_frame_is_spared(self):

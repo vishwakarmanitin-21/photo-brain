@@ -1,37 +1,20 @@
 """Quality scoring for photos."""
 import math
 import logging
+import statistics
 from typing import Optional
 
 import cv2
 
 from app.core.image_io import read_image, verify_decodable, read_gray_verified
 from app.core.models import Photo, Verdict, DupType
+from app.core.sharpness import frame_sharpness
 
 log = logging.getLogger("photobrain.scoring")
 
-# Contrast-normalized Laplacian variance at or above which a photo is
-# decisively sharp — extra micro-detail beyond this no longer makes it a
-# "better" photo, it just measures scene texture.
+# Sharpness (see app/core/sharpness.py) at or above which a photo is decisively
+# sharp: detail beyond this measures scene texture, not a better photo.
 SHARPNESS_REF = 1000.0
-
-# Gray-level standard deviation below which an image is effectively flat
-# (blank wall, corrupt gray frame) and focus cannot be judged at all.
-_MIN_CONTRAST_STD = 1.0
-
-# Contrast level the Laplacian is normalized to. Laplacian variance scales
-# with contrast squared, so without this a darker exposure of the SAME
-# frame reads as much "blurrier" — lighting differences would masquerade
-# as focus differences and drown out the face/expression signals.
-_REF_CONTRAST_STD = 64.0
-
-
-def _sharpness_from_gray(gray) -> float:
-    std = float(gray.std())
-    if std < _MIN_CONTRAST_STD:
-        return 0.0
-    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-    return lap_var * (_REF_CONTRAST_STD / std) ** 2
 
 
 def compute_sharpness(filepath: str) -> float:
@@ -40,7 +23,7 @@ def compute_sharpness(filepath: str) -> float:
         if gray is None:
             log.warning("Cannot read image for sharpness: %s", filepath)
             return 0.0
-        return _sharpness_from_gray(gray)
+        return frame_sharpness(gray)
     except Exception as e:
         log.warning("Sharpness computation failed for %s: %s", filepath, e)
         return 0.0
@@ -98,6 +81,29 @@ def _exposure_usability(brightness: float) -> float:
     return 1.0
 
 
+# With people in the photo, focus on their faces decides most of its sharpness: the
+# frame that missed focus onto the background must lose to the one that hit the face.
+_FACE_FOCUS_WEIGHT = 0.75
+
+# The face and expression signals are 42% of the score. A photo with nobody in it
+# is not a bad photo of people, so it earns this share of them, scaled by how good
+# it is technically. 0.7 is what a typical people photo earns (median of 141 event
+# photos), so scenery and people photos of equal quality rank side by side.
+_FACE_SIGNALS = 0.42
+_NO_FACE_SHARE = 0.7
+_TECHNICAL = 1.0 - _FACE_SIGNALS
+_NO_FACE_FACTOR = (_TECHNICAL + _FACE_SIGNALS * _NO_FACE_SHARE) / _TECHNICAL
+
+
+def _technical_quality(sharpness: float, brightness: float, face_sharpness: float = 0.0) -> float:
+    """Focus (45%) and exposure (13%). face_sharpness 0 means it wasn't measured."""
+    focus = _normalized_sharpness(sharpness)
+    if face_sharpness > 0.0:
+        focus = (_FACE_FOCUS_WEIGHT * _normalized_sharpness(face_sharpness)
+                 + (1.0 - _FACE_FOCUS_WEIGHT) * focus)
+    return 0.45 * focus + 0.13 * _exposure_quality(brightness)
+
+
 def compute_quality_score(
     sharpness: float,
     brightness: float,
@@ -107,31 +113,67 @@ def compute_quality_score(
     subject_isolation: float = 0.0,
     expression_naturalness: float = 0.0,
     head_pose_frontal: float = 0.0,
+    face_sharpness: float = 0.0,
 ) -> float:
     """Weighted quality score in [0, 1].
 
-    Every term is normalized to [0, 1] before weighting, so the weights
-    mean what they say: 45% sharpness, 13% exposure, and 42% across the
-    face/expression signals. With the previous unbounded sharpness term
-    the face signals were mathematically negligible and the "best shot"
-    pick degenerated to "sharpest frame".
+    Every term is normalized to [0, 1] before weighting, so the weights mean what
+    they say: 45% focus, 13% exposure and 42% across the face signals. Without a
+    face those 42% don't apply and the photo is judged on focus and exposure.
 
-    The weighted sum is then multiplied by an exposure usability gate
-    (`_exposure_usability`): the gate is 1.0 across the normal exposure
-    range, but collapses the score toward zero for a pitch-black or
-    blown-out frame that is unusable regardless of how sharp it is.
+    The sum is then multiplied by an exposure usability gate
+    (`_exposure_usability`), which is 1.0 across the normal range but collapses the
+    score of a pitch-black or blown-out frame however sharp it is.
     """
-    base = (
-        0.45 * _normalized_sharpness(sharpness)
-        + 0.13 * _exposure_quality(brightness)
-        + 0.10 * (min(face_count, 3) / 3.0)
-        + 0.12 * eyes_open_score
-        + 0.09 * smile_score
-        + 0.05 * subject_isolation
-        + 0.04 * expression_naturalness
-        + 0.02 * head_pose_frontal
-    )
+    technical = _technical_quality(sharpness, brightness, face_sharpness)
+    if face_count > 0:
+        base = technical + _face_points(
+            face_count, eyes_open_score, smile_score, subject_isolation,
+            expression_naturalness, head_pose_frontal)
+    else:
+        base = technical * _NO_FACE_FACTOR
     return base * _exposure_usability(brightness)
+
+
+def _face_points(face_count: int, eyes_open: float, smile: float, isolation: float,
+                 naturalness: float, frontal: float) -> float:
+    return (
+        0.10 * (min(face_count, 3) / 3.0)
+        + 0.12 * eyes_open
+        + 0.09 * smile
+        + 0.05 * isolation
+        + 0.04 * naturalness
+        + 0.02 * frontal
+    )
+
+
+# What losing the face costs a frame whose near-identical siblings show one: more
+# than the KEEP_GAP, so it is not kept beside them, but less than a blink.
+_LOST_FACE_PENALTY = 0.08
+
+
+def score_lost_faces(group: list["Photo"]) -> None:
+    """Re-score the frames of a near-identical group in which the face is gone.
+
+    When most of the group shows a face, a frame without one is that same photo
+    with the person turned away or missed, not a landscape, so it must be compared
+    as a people photo.
+    """
+    with_face = [p for p in group if p.face_count > 0]
+    lost = [p for p in group if p.face_count == 0 and p.quality_score > 0.0]
+    if not lost or len(with_face) * 2 < len(group):
+        return
+    typical = statistics.median(
+        _face_points(p.face_count, p.eyes_open_score, p.smile_score, p.subject_isolation,
+                     p.expression_naturalness, p.head_pose_frontal) for p in with_face)
+    # Whether the person is in focus can't be told without their face, so a crisp
+    # background earns the frame nothing beyond what its siblings have.
+    sibling_technical = statistics.median(
+        _technical_quality(p.sharpness, p.brightness, p.face_sharpness) for p in with_face)
+    for p in lost:
+        technical = min(_technical_quality(p.sharpness, p.brightness), sibling_technical)
+        base = technical + typical - _LOST_FACE_PENALTY
+        p.quality_score = max(0.0, base) * _exposure_usability(p.brightness)
 
 
 def score_photo(filepath: str) -> tuple[float, float, float]:
@@ -151,7 +193,7 @@ def score_photo(filepath: str) -> tuple[float, float, float]:
         if gray is None:
             log.warning("Skipping score for unreadable image: %s", filepath)
         else:
-            sharpness = _sharpness_from_gray(gray)
+            sharpness = frame_sharpness(gray)
             brightness = float(gray.mean())
     except Exception as e:
         log.warning("Scoring failed for %s: %s", filepath, e)
@@ -165,6 +207,7 @@ def rescore_with_faces(photo: "Photo") -> float:
         photo.sharpness, photo.brightness, photo.face_count,
         photo.eyes_open_score, photo.smile_score, photo.subject_isolation,
         photo.expression_naturalness, photo.head_pose_frontal,
+        photo.face_sharpness,
     )
 
 
@@ -189,7 +232,10 @@ def is_low_quality(photo: Photo) -> bool:
     alone or sits inside a duplicate/similar group. Unscoreable (unreadable)
     photos are not "low quality"; they are handled separately as REVIEW."""
     scoreable = photo.sharpness > 0.0 or photo.brightness > 0.0
-    return scoreable and photo.quality_score < LOW_QUALITY_THRESHOLD
+    # Without a face the score is stretched to stay comparable with people photos;
+    # the bar moves with it, so the same photos count as junk.
+    bar = LOW_QUALITY_THRESHOLD * (_NO_FACE_FACTOR if photo.face_count == 0 else 1.0)
+    return scoreable and photo.quality_score < bar
 
 
 def is_low_quality_singleton(photo: Photo) -> bool:

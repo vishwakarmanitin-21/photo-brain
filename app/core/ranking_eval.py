@@ -47,7 +47,8 @@ LABELS_VERSION = 1
 # Files whose contents decide a photo's score, its group or its verdict. If
 # any of them changes, the scorecard must be re-run (tests/test_ranking_baseline.py).
 SCORER_FILES = (
-    "app/core/scoring.py", "app/core/faces.py", "app/core/clustering.py",
+    "app/core/scoring.py", "app/core/sharpness.py", "app/core/faces.py",
+    "app/core/clustering.py",
     "app/core/hashing.py", "app/core/scanner.py", "app/core/pipeline.py",
     "app/core/image_io.py", "app/core/events.py", "app/core/models.py",
     "app/core/ranking_eval.py",
