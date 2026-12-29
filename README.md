@@ -5,9 +5,9 @@ A local-first Windows desktop application for cleaning and organizing large batc
 ## Features
 
 - **Duplicate Detection** — finds exact duplicates (SHA256) and near-duplicates (perceptual hash)
-- **Quality Scoring** — ranks photos by sharpness, brightness, face presence, expressions, composition, and head pose
+- **Quality Scoring** — judges focus, light, faces, open eyes and smiles. It does not judge composition or beauty
 - **Face Detection** — finds close-up faces and small ones in group and event photos
-- **Expression Analysis** — scores eyes-open, smile, expression naturalness, and head pose via Face Landmarker blendshapes and transformation matrix
+- **Expression Analysis** — checks open eyes and smiles, and how squarely people face the camera
 - **Subject Isolation** — penalizes photos with random background bystanders (group photos are not penalized)
 - **Event Grouping** — groups photos into time-based events using EXIF date/time
 - **Shortlist and Final Check** — decides on every photo, says why, and shows you the closest decisions first
@@ -226,9 +226,11 @@ score = 0.45 * sharpness_norm      # min(1, log(sharpness+1) / log(1001))
 | **Face count** | 10% | Number of detected faces, capped at 3, scaled to [0, 1]. |
 | **Eyes open** | 12% | Eyes-open score of the main faces, leaning to the worst one so a single blink counts (0 = closed, 1 = open). |
 | **Smile** | 9% | Smile score of the main faces, leaning to the worst one (0 = neutral, 1 = smiling). |
-| **Subject isolation** | 5% | Composition cleanliness — 1.0 for clean portraits and uniform groups, < 1.0 when small background bystanders are detected. |
+| **Subject isolation** | 5% | 1.0 for clean portraits and uniform groups, < 1.0 when small background bystanders are detected. |
 | **Expression naturalness** | 4% | Penalizes awkward/unflattering expressions (squinting, frowning, mid-speech, jaw tension). 1.0 = natural/relaxed, lower = awkward. |
 | **Head pose frontal** | 2% | Rewards frontal, flattering head angles. 1.0 = frontal (yaw≈0, pitch≈0, roll≈0), lower = extreme angles (profile, looking up/down). |
+
+Expression naturalness and head pose weigh so little that they rarely change a pick.
 
 The upshot: between two acceptably sharp frames of the same people, the one
 with open eyes and a smile wins — a blink is no longer rescued by a slightly

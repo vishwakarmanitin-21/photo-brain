@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhotoBrain audits, July and October 2026</title>
+<style>
+  :root {
+    --bg: #fafafa;
+    --surface: #ffffff;
+    --border: #e5e7eb;
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --p0: #dc2626;
+    --p1: #ea580c;
+    --p2: #ca8a04;
+    --p3: #6b7280;
+    --parked: #6b7280;
+    --shipped: #16a34a;
+    --open: #2563eb;
+    --blocked: #dc2626;
+    --withdrawn: #9ca3af;
+    --pillar-1: #7c3aed;
+    --pillar-2: #0891b2;
+    --pillar-3: #be185d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    margin: 0;
+    padding: 0;
+    line-height: 1.5;
+  }
+  .container { max-width: 1200px; margin: 0 auto; padding: 32px 24px; }
+  header h1 { font-size: 28px; margin: 0 0 4px; }
+  header .sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+  header a { color: var(--accent); text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+
+  .status-matrix { border-collapse: collapse; width: 100%; max-width: 720px; font-variant-numeric: tabular-nums; }
+  .status-matrix th, .status-matrix td { padding: 6px 10px; text-align: right; border-bottom: 1px solid var(--border, #e5e7eb); }
+  .status-matrix th:first-child { text-align: left; }
+  .status-matrix thead th { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .status-matrix tr.all th, .status-matrix tr.all td { font-weight: 700; border-top: 2px solid var(--border, #e5e7eb); }
+  .status-matrix td.total { font-weight: 700; }
+  .status-matrix td.zero { color: var(--muted); opacity: 0.5; }
+  .status-matrix .cellbtn { all: unset; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+  .status-matrix .cellbtn:hover, .status-matrix .cellbtn:focus-visible { background: var(--chip-bg, rgba(127,127,127,0.15)); outline: none; }
+  .status-matrix .cellbtn.active { background: var(--accent, #2563eb); color: white; }
+  #stats.stats { display: block; overflow-x: auto; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  /* Every NOT-SHIPPED P0 and P1, split by status: one row per priority, one tile
+     per status. Each row sums to its not-shipped total, so none is off the tiles. */
+  .stats-by-status {
+    display: grid;
+    grid-template-columns: 96px repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    margin: -12px 0 24px;
+    align-items: stretch;
+  }
+  .stats-by-status .row-label {
+    display: flex; flex-direction: column; justify-content: center;
+    font-weight: 600; font-size: 13px;
+  }
+  .stats-by-status .row-label .sub { color: var(--muted); font-weight: 400; font-size: 11px; }
+  .stats-by-status .stat { padding: 8px 10px; }
+  .stats-by-status .stat .value { font-size: 20px; }
+  .stats-by-status .stat.zero { opacity: 0.45; }
+  @media (max-width: 720px) {
+    .stats-by-status { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .stats-by-status .row-label { grid-column: 1 / -1; }
+  }
+  .stat {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+  }
+  .stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .value { font-size: 24px; font-weight: 600; margin-top: 4px; }
+  .stat.p0 .value { color: var(--p0); }
+  .stat.p1 .value { color: var(--p1); }
+  .stat.shipped .value { color: var(--shipped); }
+
+  .filters {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .filter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .filter-row:last-child { margin-bottom: 0; }
+  .filter-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; width: 90px; flex-shrink: 0; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.12s;
+  }
+  .chip:hover { border-color: var(--accent); }
+  .chip.active { background: var(--accent); color: white; border-color: var(--accent); }
+  .chip .count { color: var(--muted); font-size: 10px; }
+  .chip.active .count { color: white; opacity: 0.85; }
+  .search-wrap { position: relative; flex: 1; min-width: 200px; }
+  .search {
+    width: 100%;
+    padding: 8px 32px 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 14px;
+  }
+  .search:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: none;
+    border-radius: 3px;
+  }
+  .search-clear:hover { background: var(--bg); color: var(--text); }
+  .search-wrap.has-text .search-clear { display: block; }
+
+  .toolbar { flex-wrap: wrap; gap: 10px; }
+  .select-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .select-wrap select {
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .select-wrap select:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .action-btn {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.12s;
+  }
+  .action-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .action-btn.ghost { color: var(--muted); }
+  .action-btn.ghost:hover { color: var(--accent); }
+
+  .items { display: flex; flex-direction: column; gap: 8px; }
+  .item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    transition: border-color 0.12s;
+  }
+  .item:hover { border-color: var(--accent); }
+  .item.shipped { opacity: 0.7; }
+  /* Two ROWS, not one: the id and the tags sit together on top and the title
+     gets a line of its own beneath them (Nitin, 2026-08-24). On one line a long
+     title was squeezed between a fixed-width id and a wrapping block of badges,
+     so the thing you actually read was the narrowest column on the card. */
+  .item-head { display: flex; flex-direction: column; gap: 6px; cursor: pointer; }
+  .item-head-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .item-id {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--bg);
+    padding: 2px 6px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .item-title { font-weight: 500; line-height: 1.35; }
+  .item-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; justify-content: flex-end; }
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .badge.p0 { background: var(--p0); color: white; border-color: var(--p0); }
+  .badge.p1 { background: var(--p1); color: white; border-color: var(--p1); }
+  .badge.p2 { background: var(--p2); color: white; border-color: var(--p2); }
+  .badge.p3 { background: var(--p3); color: white; border-color: var(--p3); }
+  .badge.parked { background: var(--parked); color: white; border-color: var(--parked); }
+  .badge.shipped { background: var(--shipped); color: white; border-color: var(--shipped); }
+  .badge.blocked { background: var(--blocked); color: white; border-color: var(--blocked); }
+  .badge.withdrawn { background: var(--withdrawn); color: white; border-color: var(--withdrawn); }
+  .badge.dq-direct { background: #fef3c7; color: #92400e; border-color: #fbbf24; }
+  .badge.dq-indirect { background: #f3f4f6; color: #4b5563; }
+  .badge.pillar-1 { background: var(--pillar-1); color: white; border-color: var(--pillar-1); }
+  .badge.pillar-2 { background: var(--pillar-2); color: white; border-color: var(--pillar-2); }
+  .badge.pillar-3 { background: var(--pillar-3); color: white; border-color: var(--pillar-3); }
+  .badge.kind-architecture { background: #e0e7ff; color: #3730a3; border-color: #c7d2fe; }
+  .badge.kind-bug { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+  .badge.bucket-issue { background: #fee2e2; color: #991b1b; border-color: #fca5a5; font-weight: 700; }
+  .badge.bucket-enhancement { background: #dcfce7; color: #166534; border-color: #86efac; font-weight: 700; }
+  .badge.bucket-tech { background: #e0e7ff; color: #3730a3; border-color: #a5b4fc; font-weight: 700; }
+  .badge.bucket-gap { background: #f3f4f6; color: #4b5563; border-color: #d1d5db; font-weight: 700; }
+  /* Build target. 'tier?' is deliberately the loudest of the four — an
+     unlabelled item is a small debt, and it should look like one. */
+  .badge.tier-both { background: #ecfeff; color: #155e75; border-color: #67e8f9; }
+  .badge.tier-cloud { background: #eff6ff; color: #1e40af; border-color: #93c5fd; }
+  .badge.tier-desktop { background: #f5f3ff; color: #5b21b6; border-color: #c4b5fd; }
+  .badge.tier-unlabelled { background: transparent; color: #9ca3af; border-color: #e5e7eb; border-style: dashed; }
+  @media (prefers-color-scheme: dark) {
+    .badge.tier-both { background: #164e63; color: #a5f3fc; border-color: #0e7490; }
+    .badge.tier-cloud { background: #1e3a8a; color: #bfdbfe; border-color: #1d4ed8; }
+    .badge.tier-desktop { background: #4c1d95; color: #ddd6fe; border-color: #6d28d9; }
+    .badge.tier-unlabelled { background: transparent; color: #6b7280; border-color: #374151; border-style: dashed; }
+    .badge.kind-architecture { background: #312e81; color: #c7d2fe; border-color: #4338ca; }
+    .badge.kind-bug { background: #7f1d1d; color: #fecaca; border-color: #991b1b; }
+    .badge.bucket-issue { background: #7f1d1d; color: #fecaca; border-color: #991b1b; }
+    .badge.bucket-enhancement { background: #14532d; color: #bbf7d0; border-color: #166534; }
+    .badge.bucket-tech { background: #312e81; color: #c7d2fe; border-color: #4338ca; }
+    .badge.bucket-gap { background: #374151; color: #d1d5db; border-color: #4b5563; }
+  }
+
+  /* Permalink highlight */
+  .item.permalink-highlight {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+  }
+  @keyframes flash {
+    0% { background: rgba(37, 99, 235, 0.18); }
+    100% { background: var(--surface); }
+  }
+  .item.permalink-highlight { animation: flash 1.4s ease-out; }
+
+  /* Group headers */
+  .group-header {
+    margin: 16px 0 6px;
+    padding: 6px 12px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    background: var(--bg);
+    border-radius: 4px;
+    font-weight: 600;
+  }
+  .group-header:first-of-type { margin-top: 0; }
+  .group-header .group-count { color: var(--accent); margin-left: 6px; }
+  .group-header .group-blurb {
+    display: inline;
+    margin-left: 10px;
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    color: var(--muted);
+    opacity: 0.85;
+  }
+
+  /* Help modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+    z-index: 100; display: none; align-items: center; justify-content: center;
+    padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-content {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 20px 24px; max-width: 480px; max-height: 80vh; overflow-y: auto;
+  }
+  .modal-content h3 { margin: 0 0 12px; font-size: 16px; }
+  .modal-content table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .modal-content td { padding: 6px 0; }
+  .modal-content td:first-child { width: 100px; }
+  .modal-content kbd {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    padding: 2px 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    color: var(--text);
+  }
+  .modal-close {
+    margin-top: 16px; padding: 6px 14px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer;
+  }
+  .modal-close:hover { border-color: var(--accent); color: var(--accent); }
+
+  mark {
+    background: #fef08a;
+    color: inherit;
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+  @media (prefers-color-scheme: dark) {
+    mark { background: #854d0e; color: #fef3c7; }
+  }
+
+  /* Mobile responsiveness — tablet / large phone */
+  @media (max-width: 720px) {
+    .container { padding: 16px 12px; }
+    header h1 { font-size: 22px; }
+    header .sub { font-size: 13px; margin-bottom: 16px; }
+    .filter-row { flex-direction: column; align-items: flex-start; gap: 6px; }
+    .filter-label { width: auto; }
+    /* Bump chip / button hit-areas — 24px is too small to tap reliably.
+       padding: 8px 12px + 13px line-height → ~36px tall. */
+    .chip { padding: 8px 12px; font-size: 13px; }
+    .action-btn { padding: 8px 12px; font-size: 13px; }
+    .search { padding: 10px 36px 10px 12px; font-size: 14px; }
+    .toolbar { gap: 8px; }
+    .item-meta { justify-content: flex-start; margin-left: 0; }
+    .item { padding: 12px; }
+    .item-body { font-size: 13px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .stat .value { font-size: 20px; }
+    .select-wrap { font-size: 11px; }
+    /* Modal must not exceed the viewport on narrow screens. */
+    .modal-content { max-width: calc(100vw - 32px); padding: 16px; }
+    .group-header { font-size: 10px; }
+  }
+  /* Mobile responsiveness — narrow phone (~360-480px) */
+  @media (max-width: 480px) {
+    .container { padding: 12px 10px; }
+    header h1 { font-size: 20px; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat { padding: 10px 12px; }
+    .stat .value { font-size: 18px; }
+    .stat .label { font-size: 10px; }
+    .filters { padding: 12px; }
+    .item { padding: 10px 12px; }
+    .item-body { font-size: 12.5px; }
+  }
+  .item-body {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text);
+    display: none;
+  }
+  .item.expanded .item-body { display: block; }
+  .item-body h4 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 12px 0 4px; }
+  .item-body p { margin: 4px 0; white-space: pre-wrap; }
+  /* BL-96 plain-language box — sits above the technical detail. */
+  .item-body .plain { border-left: 3px solid var(--accent, #6366f1); background: rgba(99,102,241,0.06); border-radius: 6px; padding: 8px 12px; margin: 0 0 10px; }
+  .item-body .plain p { margin: 2px 0; white-space: normal; font-size: 13.5px; }
+  .item-body .plain .benefit { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .item-body .plain .ifignored { color: #b45309; font-size: 12.5px; margin-top: 6px; }
+  @media (prefers-color-scheme: dark) { .item-body .plain .ifignored { color: #fbbf24; } }
+  .item-body code, .item-body .file {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
+    background: var(--bg);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .item-body ul { margin: 4px 0; padding-left: 20px; }
+  .item-body .effort { display: inline-block; padding: 2px 6px; background: var(--bg); border-radius: 4px; font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .empty {
+    text-align: center;
+    color: var(--muted);
+    padding: 48px 16px;
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: 8px;
+  }
+
+  footer { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+
+  /* Mobile-safety: prevent horizontal scroll from long file paths / URLs /
+     identifiers in item bodies. Applies at all widths — long content can
+     overflow even on desktop. `anywhere` lets the browser break mid-word
+     only when no soft-wrap opportunity exists, so normal prose still
+     wraps at spaces. */
+  .item-title, .item-id, .item-body, .item-body p, .item-body code, .item-body .file {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  body { overflow-x: hidden; }
+
+  /* ─────────────────────────────────────────────────────────────────────
+     Backlog overhaul (2026-07-04): lifecycle dates, dynamic rolling stats,
+     stickier controls + visual polish. Best-in-class scanning.
+     ───────────────────────────────────────────────────────────────────── */
+
+  /* Sticky filter/search bar so controls stay in reach down the long list. */
+  .filters {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    box-shadow: 0 4px 12px -8px rgba(0,0,0,0.25);
+  }
+
+  /* Clickable stat tiles (2026-08-06): a tile that filters must LOOK like it
+     does, or the affordance is a secret. Buttons are reset to match the
+     surrounding .stat divs so the row stays visually uniform whether a tile is
+     interactive or a plain readout. */
+  button.stat {
+    font: inherit; color: inherit; text-align: left; width: 100%;
+    background: var(--card); border: 1px solid var(--border);
+  }
+  .stat.clickable { cursor: pointer; }
+  .stat.clickable:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .stat.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The active tile is the one whose set is on screen — it reads as pressed,
+     and clicking it again clears back to everything. */
+  .stat.clickable.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .stat.clickable.active::after {
+    content: '✕'; position: absolute; top: 6px; right: 8px;
+    font-size: 11px; color: var(--muted); line-height: 1;
+  }
+
+  /* Refined stat tiles: a coloured top accent + gentle hover lift. */
+  .stat { position: relative; overflow: hidden; transition: border-color .12s, transform .12s; }
+  .stat::before { content: ''; position: absolute; left: 0; top: 0; height: 3px; width: 100%; background: var(--accent); opacity: .55; }
+  .stat.p0::before { background: var(--p0); opacity: 1; }
+  .stat.p1::before { background: var(--p1); opacity: 1; }
+  .stat.shipped::before { background: var(--shipped); opacity: 1; }
+
+  /* Compact tiles (Nitin, 2026-09-30: "much smaller so the scroll is much less").
+     Label and number share ONE line instead of stacking, which roughly halves
+     every tile row. Placed last so it overrides the older size rules, including
+     the phone-width ones above. */
+  .stats { gap: 6px; margin-bottom: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .stat {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    padding: 5px 10px 4px; border-radius: 6px;
+  }
+  .stat .label { font-size: 11px; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .stat .value { font-size: 15px; margin-top: 0; line-height: 1.3; flex-shrink: 0; }
+  .stat::before { height: 2px; }
+  .stat.clickable:hover { transform: none; }
+  .stat.clickable.active { padding-right: 22px; }
+  .stat.clickable.active::after { top: 50%; right: 7px; transform: translateY(-50%); }
+  .stats-by-status { gap: 6px; margin: 0 0 14px; grid-template-columns: 112px repeat(5, minmax(0, 1fr)); }
+  .stats-by-status .row-label { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 5px; font-size: 12px; white-space: nowrap; }
+  .stats-by-status .stat { padding: 4px 8px 3px; }
+  .stats-by-status .stat .value { font-size: 14px; }
+  @media (max-width: 720px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stats-by-status { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .stats-by-status .row-label { grid-column: 1 / -1; }
+  }
+  .stat:hover { transform: translateY(-1px); border-color: var(--accent); }
+  .stat .label { font-weight: 600; }
+  .stat .value { font-variant-numeric: tabular-nums; }
+
+  /* Compact "when" chip in the collapsed item head (right-aligned). */
+  .item-when {
+    flex-shrink: 0;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    align-self: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .item-when.done { color: var(--shipped); font-weight: 600; }
+
+  /* Relative-age hint next to a full date in the Facts block. */
+  .rel { color: var(--muted); font-size: 0.9em; }
+
+  /* Stale open item (no update in 60+ days). */
+  .badge.stale-badge { background: var(--p1); color: #fff; border-color: var(--p1); }
+  .item.stale { border-left: 3px solid var(--p1); }
+
+  /* Copy-permalink button in Facts. */
+  .copy-link {
+    font-size: 11px;
+    padding: 1px 8px;
+    margin-left: 4px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all .12s;
+  }
+  .copy-link:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Ephemeral "Link copied" toast. */
+  #toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: var(--text);
+    color: var(--bg);
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .18s ease, transform .18s ease;
+    z-index: 100;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ─────────────────────────────────────────────────────────────────────
+     Compact filter pane (2026-07-26)
+     The pane had grown to ELEVEN stacked full-width rows. Because it is
+     sticky, it occupied most of the viewport and left almost no room for
+     the items it filters. Fix: a one-line PRIMARY bar (search + sort +
+     group + actions) that is always visible, with every other control
+     behind a "Filters" toggle that is height-capped and scrollable, so
+     the pane can never dominate the screen again. Nothing was removed.
+     Last block in <style> so it wins over the earlier .chip/.filters
+     rules AND the mobile media query above (its own query re-enlarges
+     touch targets below).
+     ───────────────────────────────────────────────────────────────────── */
+  .filters { padding: 10px 12px; }
+
+  .filter-primary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .filter-primary .search-wrap { flex: 1 1 260px; min-width: 190px; }
+  .filter-primary .search { padding: 6px 30px 6px 10px; font-size: 13px; }
+
+  /* Active-filter count — the collapsed pane must still SAY that hidden
+     filters are narrowing the list, else a filtered view reads as data loss. */
+  .fbadge {
+    display: none; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+    background: var(--accent); color: #fff; font-size: 10px; line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .fbadge.on { display: inline-block; }
+  #filters-toggle[aria-expanded="true"] { border-color: var(--accent); }
+
+  .filter-advanced {
+    display: none;
+    margin-top: 10px; padding-top: 10px;
+    border-top: 1px solid var(--border);
+    max-height: 42vh; overflow-y: auto;   /* hard cap — the safety net */
+    overscroll-behavior: contain;
+  }
+  .filters.open .filter-advanced { display: block; }
+
+  .filter-grid { display: flex; flex-wrap: wrap; gap: 7px 18px; }
+  .fgroup { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .fgroup.wide { width: 100%; margin-top: 9px; }
+  .fgroup.actions { gap: 8px; }
+  .fgroup-label {
+    font-size: 10px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .05em; margin-right: 2px; flex-shrink: 0;
+  }
+  .filter-advanced .chip-group { display: flex; flex-wrap: wrap; gap: 5px; }
+  .filter-advanced .chip { padding: 3px 8px; font-size: 11.5px; }
+  .fgroup .search-wrap { flex: 1 1 240px; }
+  .fgroup .search { padding: 6px 30px 6px 10px; font-size: 13px; }
+
+  @media (max-width: 640px) {
+    /* Restore comfortable touch targets (the rule above is desktop-density). */
+    .filter-advanced .chip { padding: 7px 11px; font-size: 12.5px; }
+    .filter-advanced { max-height: 50vh; }
+    .filter-primary .search-wrap { flex-basis: 100%; }
+  }
+
+  /* ── PhotoBrain additions: top summary + audit report (2026-10-10) ── */
+  .summary { margin: 0 0 18px; }
+  .summary .lead, .report .lead { background: rgba(99,102,241,0.07); border-left: 4px solid var(--accent);
+    padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 0 0 12px; line-height: 1.55; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin: 0 0 16px; }
+  .summary-card { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 12px 16px; background: var(--card, transparent); }
+  .summary-card h3 { margin: 0 0 6px; font-size: 14px; }
+  .summary-card ol, .summary-card ul { margin: 0; padding-left: 20px; font-size: 13.5px; line-height: 1.5; }
+  .summary-card li { margin: 3px 0; }
+  .summary-card.needs { border-color: #fbbf24; }
+  .report { margin-top: 40px; }
+  .report > h2 { font-size: 20px; margin: 0 0 4px; }
+  .report details { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 8px 16px; margin: 10px 0; }
+  .report summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .report h2 { font-size: 17px; margin: 22px 0 8px; }
+  .report h3 { font-size: 15px; margin: 18px 0 6px; }
+  .report table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0 14px; }
+  .report th { text-align: left; padding: 6px 8px; border-bottom: 2px solid var(--border, #e5e7eb); font-size: 11px; text-transform: uppercase; color: var(--muted); }
+  .report td { padding: 6px 8px; border-bottom: 1px solid var(--border, #e5e7eb); vertical-align: top; }
+  .report .tablewrap { overflow-x: auto; }
+  .report code { font-size: 12px; }
+  .report .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 12px 0; }
+  .report .card { border: 1px solid var(--border, #e5e7eb); border-radius: 10px; padding: 12px 14px; font-size: 13px; }
+  .report .card b { display: block; margin-bottom: 4px; }
+  .report .card .grade { float: right; font-size: 20px; font-weight: 700; }
+  .report .g-a { color: #15803d; } .report .g-b { color: #a16207; } .report .g-c { color: #c2410c; } .report .g-d { color: #b91c1c; }
+  .report .phase { border-left: 4px solid var(--accent); padding: 8px 14px; margin: 12px 0; }
+  .report .phase h3 { margin: 0 0 6px; }
+  .report .sub { color: var(--muted); }
+  .report .foot { color: var(--muted); font-size: 12px; margin-top: 16px; }
+  .report .b-crit { background: #fee2e2; color: #b91c1c; } .report .b-high { background: #ffedd5; color: #c2410c; }
+  .report .b-med { background: #fef9c3; color: #a16207; } .report .b-low { background: #dcfce7; color: #15803d; }
+  .report .b-good { background: #ccfbf1; color: #0f766e; } .report .b-ver { background: #ede9fe; color: #6d28d9; }
+  .report .b-ship { background: #d1fae5; color: #047857; } .report .b-eff { color: var(--muted); }
+  .badge.verified { background: #ede9fe; color: #6d28d9; border-color: #c4b5fd; }
+  @media (prefers-color-scheme: dark) {
+    .summary-card.needs { border-color: #b45309; }
+    .badge.verified { background: #2a2145; color: #c4b5fd; border-color: #4c1d95; }
+    .report .b-crit { background: #46181a; color: #fca5a5; } .report .b-high { background: #43230f; color: #fdba74; }
+    .report .b-med { background: #3d3510; color: #fde047; } .report .b-low { background: #12381f; color: #86efac; }
+    .report .b-good { background: #103732; color: #5eead4; } .report .b-ver { background: #2a2145; color: #c4b5fd; }
+    .report .b-ship { background: #123c32; color: #6ee7b7; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+<header>
+  <h1>PhotoBrain audits, July and October 2026</h1>
+  <p class="sub"><b>History, no longer updated.</b> Much of what is criticised here has been fixed since. The current list is the <a href="backlog.html">backlog</a>.</p>
+</header>
+<section class="report" id="report">
+  <h2>Audit report</h2>
+  <p class="sub">The reasoning and evidence behind the items above, kept in full. The items themselves are the cards; this is the why.</p>
+  <details id="report-ranking" open>
+    <summary>Ranking re-audit — evidence (10 Oct 2026)</summary>
+    <span id="ranking"></span>
+<p class="lead"><b>Plain-terms verdict: PhotoBrain is good at finding copies and obviously blurry or black frames, but it cannot yet tell a good photo from an ordinary one, and its "best of the burst" pick is unreliable for four reasons.</b> (1) <b>It can't see most faces</b> — the face finder misses any face narrower than roughly a fifth of the picture, so group shots, travel shots and kids at a distance get no eyes-open/smile judgement at all. (2) <b>It judges the sharpness of the whole picture, not of the person</b> — a frame focused on the wall behind someone beats the frame focused on their face. (3) <b>It has no sense of what makes a photo nice</b> — composition, light, moment and subject play no part; only blur, brightness and faces do. (4) <b>Nobody has ever measured its picks against a person's picks</b> — every weight and threshold was tuned by eye on a handful of photos, so there is no way to know whether a change makes it better or worse. The July verdict that "the best-shot differentiator works now" was premature: the score maths was fixed (SCORE-01/02), but the signals feeding it are weaker than the maths assumed.</p>
+
+<h3>What was tested, and what it showed</h3>
+<p class="sub" style="margin:0 0 6px"><b>Method and its limits:</b> controlled edits of one public-domain portrait (<code>grace_hopper.jpg</code>, 512×600, bundled with matplotlib) run through the app's own scoring and face code at commit <code>542c3c1</code>. No real photo library was available on this machine (the 80/577/993-photo libraries used in July were not found), so these show <i>mechanisms</i>, not real-world hit rates — RANK-01 exists to measure the latter. Script: kept in the session scratchpad, reproducible in ~1 min.</p>
+<div class="tablewrap"><table>
+  <tr><th>#</th><th>Experiment</th><th>Result</th><th>Means</th></tr>
+  <tr><td>E1</td><td>Same picture, sharp, at 4× the pixels (stand-in for a high-resolution original) vs a 30% downscaled copy (stand-in for a WhatsApp/exported copy)</td><td>Original <b>0.22</b> (below the 0.25 junk bar) · small copy <b>0.45</b></td><td>Sharpness is measured per pixel, so resolution changes it. In a similar-shots group the app can keep the degraded copy and archive the original. Direction is certain (downscaling always raises it); the size of the gap on real camera files is not yet measured.</td></tr>
+  <tr><td>E2</td><td>Blurred frame (σ=2) with and without phone-style sensor noise</td><td>Blurred <b>0.25</b> · blurred + noise <b>0.53</b> · sharp original <b>0.52</b></td><td>Grain reads as detail. A blurry indoor/night shot scores as sharp as a crisp one.</td></tr>
+  <tr><td>E3</td><td>Increasing blur</td><td>σ0 0.52 · σ1 0.36 · σ2 0.25 · σ3 0.19 · σ8 0.15</td><td>Real blur is caught — this part works.</td></tr>
+  <tr><td>E4</td><td>Face sharp / background soft (a good portrait) vs face soft / background sharp (missed focus)</td><td>Good portrait <b>0.69</b> · missed focus <b>0.79</b></td><td>The reject outranks the keeper. Whole-frame sharpness rewards the wrong frame in exactly the case a burst exists to fix.</td></tr>
+  <tr><td>E5</td><td>Best possible no-face photo vs a mediocre face photo; same frame with the face found vs missed</td><td>Perfect landscape caps at <b>0.58</b> · mediocre face photo <b>0.66</b> · face missed <b>0.55</b> vs found <b>0.81</b></td><td>"All photos (ranked)" and "Keep best per event" always float people photos above scenery, and a single missed face sinks a burst frame by 0.26 — more than any blink.</td></tr>
+  <tr><td>E6</td><td>Face pasted into a 4000×3000 frame at decreasing widths</td><td>Found at 900px wide; <b>missed at 500px and below</b> at every scale. The 50%/25% "distant face" passes found <b>nothing extra</b>; 2×2 tiling recovered the 500px face.</td><td>The face model squeezes every image to 128×128, so shrinking the photo further cannot help — the multi-scale passes are pure cost. A face 1/8 of the frame wide is invisible.</td></tr>
+  <tr><td>E7</td><td>Same photo, one copy with pixels rotated, one stored sideways with a rotate tag (how phones save portraits)</td><td>Similarity distance <b>24</b> (grouping needs ≤ 11). Grid thumbnail of the tagged portrait came out <b>200×171 — sideways</b>.</td><td>Rotated copies are never grouped as duplicates, and portrait phone photos show sideways in the grid.</td></tr>
+  <tr><td>E8</td><td>Largest score change each expression signal can cause</td><td>Eyes-open 0.12 · smile 0.09 · head-facing 0.02 · "natural expression" <b>0.012</b></td><td>Two of the four advertised expression signals can't change a pick; they are display-only.</td></tr>
+</table></div>
+
+
+<p><b>How these fit together:</b> RANK-01 comes first because it turns every other item from an opinion into a number. RANK-02 and RANK-03 are the largest correctness wins for people photos; RANK-04 for portraits and bursts; RANK-05/06/07 are small, contained fixes that remove systematic bias; RANK-09 is the step-change from "junk filter" to "picks my best photos". UX-16 (sideways thumbnails) is unrelated to scoring but is the first thing a new user would notice.</p>
+<p><b>Shipped outside this backlog since July (recorded here so the page is complete):</b> the culling objective O1–O5 on 18 Jul (whole-batch ranked view, Keep Best/Event + Export Keepers, "…All Shown" batch purge, duplicate-type filter + Resolve Exact Dups, people sort/Expression filter); "Delete Marked Now"; multi-select discoverability; capture-time gating of near-duplicates + threshold 17 → 11 (19 Jul — see CLUST-01); keyboard operability fixes (26 Jul). No PhotoBrain code has changed since 26 Jul.</p>
+  </details>
+  <details id="report-scorecard">
+    <summary>Scorecard — grades by dimension</summary>
+    <span id="scorecard"></span>
+<p class="sub" style="margin-top:-2px"><b>Progress: 53 of 75 items shipped</b> (1 in progress, 21 open — 13 of them added by the 10 Oct ranking re-audit). Grades below revised to reflect the current build — arrows show the move since the original audit; the Core promise grade was re-marked on 10 Oct.</p>
+<div class="cards">
+  <div class="card"><span class="grade g-b">B+</span><b>Code quality <span style="color:var(--low)">▲ B</span></b>Clean core/ui/worker layering, deterministic, defensive error handling — now with a 284-test suite (was zero; all green 10 Oct). Still held back by the review view, which has grown to <b>2,478 lines</b> (TEST-03 refactor open).</div>
+  <div class="card"><span class="grade g-a">A−</span><b>Data safety <span style="color:var(--low)">▲▲ C−</span></b>All 12 SAFE items shipped: crash-safe write-ahead undo journal, undo→re-apply repaired, autosave, unicode-safe reads, per-thread SQLite, no-overwrite moves, long-path support — each regression-tested and verified live.</div>
+  <div class="card"><span class="grade g-b">B−</span><b>UX <span style="color:var(--muted)">▬ B−</span></b>Autosave closed the work-loss hole; quality ratings, a low-quality lane and Clear-Cache landed. Still: no in-app shortcut help, Ctrl+Z undoes the wrong thing, cluster labels are jargon (13 UX items open).</div>
+  <div class="card"><span class="grade g-b">B−</span><b>UI / Visual <span style="color:var(--low)">▲ C+</span></b>Human 0–100 ratings + "★ Best" badge, a Quality filter lane, and a multi-select backlog filter added. Still no dark mode, no DPI awareness, no window-state memory, ~60 inline styles.</div>
+  <div class="card"><span class="grade g-b">B+</span><b>Scalability <span style="color:var(--low)">▲▲ C</span></b>Face phase parallelized ~3×, pHash+scoring share one decode, cache self-manages, over-merge-at-scale fixed. Measured decode-bound (not O(n²)-bound) to ~5–10k photos. Only remaining ceiling: O(n²) clustering past ~20k (PERF-01).</div>
+  <div class="card"><span class="grade g-c">C+</span><b>Adoptability <span style="color:var(--low)">▲ D</span></b>Legal + technical blockers cleared: MIT license, models bundled (offline-first), UPX off, pinned deps. Still not launched — no screenshots/GIF, no signed release, no repo description/topics (mostly non-code, needs Nitin).</div>
+  <div class="card"><span class="grade g-c">C</span><b>Core promise <span style="color:var(--crit)">▼▼ A−</span></b>Re-marked 10 Oct. Copies and obvious junk: solid. Picking the best photo: unreliable — faces narrower than ~1/5 of the frame are invisible, missed focus beats correct focus, grain reads as sharpness, no-face photos are capped at 0.58, and there is no aesthetic signal. Never measured against human picks (RANK-01).</div>
+</div>
+
+
+  </details>
+  <details id="report-strengths">
+    <summary>What's already strong (keep and protect)</summary>
+    <span id="strengths"></span>
+<ul>
+  <li><b>Architecture discipline is real.</b> <code>app/core/</code> has zero Qt imports; every pipeline stage is a pure function with progress/cancel callbacks — this is exactly the shape that makes testing and multiprocessing easy later.</li>
+  <li><b>The safety design is right:</b> DELETE goes to Recycle Bin via send2trash (with the Windows path gotcha handled), KEEP/ARCHIVE are reversible moves, and the apply confirmation dialog changes tone when deletes are present.</li>
+  <li><b>Smart dedup optimization:</b> pHash, scoring and face detection run once per unique SHA256 and copy to duplicates.</li>
+  <li><b>Deterministic everywhere</b> — sorted inputs, filepath tiebreakers — so results are reproducible.</li>
+  <li><b>Live scan stats</b> (13 counters + elapsed + current file) are far better feedback than a bare progress bar.</li>
+  <li><b>Verified live, repeatedly:</b> scan → cluster → suggest → apply → undo works on synthetic sets <i>and</i> on real phone libraries (80 / 577 / 993 photos). Exact dupes caught, blurry frames archived, sharpest kept, best-shot badge correct, all files restored on undo, corrupt JPEGs surfaced not crashed, and the packaged .exe builds and starts cleanly.</li>
+  <li><b>Now also true (shipped since the audit):</b> a crash-safe safety net (write-ahead journal, autosave, no-overwrite moves), a normalised score that uses faces/expressions <i>when it finds them</i> (see RANK-02 — it often doesn't), a self-managing cache with a Clear-Cache control, chaining-proof clustering, and a face phase parallelized ~3× — all regression-tested (101 tests).</li>
+</ul>
+
+
+  </details>
+  <details id="report-areas">
+    <summary>Area-by-area audit narrative (July 2026): safety, UX, scale, adoption, engineering, scoring, clustering</summary>
+    <h2 id="safety">A. Data-safety &amp; correctness findings</h2>
+<p>These are the items that can lose user work or files. For a tool whose whole pitch is "safe photo cleanup," they outrank everything else. <span class="badge b-ver">VERIFIED LIVE</span> = reproduced in the running app during this audit.</p>
+
+
+
+<h2 id="scale">C. Scalability findings</h2>
+<p>The README honestly caps the app at ~5,000 photos. Real libraries people will bring are 20k–300k. digiKam's duplicate search taking "literally days" on 286k images is the cautionary tale — these four items decide whether PhotoBrain can credibly say "large batches" in its marketing. All fixes are local-only (no cloud), per the project's rules.</p>
+
+
+<h2 id="adopt">D. Adoption &amp; distribution (the "make it popular" work)</h2>
+<p>Market research summary: every free Windows tool (Czkawka, dupeGuru, AntiDupl, VisiPics) picks "keepers" by file size/resolution/date — none looks at faces, open eyes, or smiles. Everything that does is $249 (Excire), subscription (Aftershoot/Narrative), or Mac-only (PhotoSweeper). <b>"Free, local, open-source best-shot picking for Windows" is an empty niche.</b> Czkawka's rise (~20k+ GitHub stars) came from exactly the communities PhotoBrain suits: r/DataHoarder, r/opensource, Show HN — and its stated appeal is the pitch PhotoBrain already embodies: fast, private, no telemetry. Don't compete with Czkawka on raw scan speed; position as the <i>review/culling layer</i> with judgment.</p>
+
+
+
+<h2 id="scoring">F. The quality score — does the "best shot" logic actually work?</h2>
+<p class="lead"><b>The most important product finding, and it's a math problem, not a taste call.</b> The quality score is what makes PhotoBrain different from every free competitor — it's the reason the mediapipe face/expression engine exists. Two structural defects mean the face/expression signals rarely decide anything: (1) a <b>scale mismatch</b> — sharpness is unbounded while every human-facing term is capped at ≤0.13; and (2) <b>exposure leaks into "sharpness"</b> — Laplacian variance scales with contrast², so lighting differences masquerade as focus differences and swamp the face terms. In practice the tool is a "sharpest-frame picker" wearing a "best-shot picker" label. <i>(Revised after a second-pass review: verdicts are per-cluster, so what matters is score <b>deltas within a group</b>, not share-of-total — the corrected delta analysis below still reaches the same conclusion, with better evidence.)</i></p>
+
+<h3>The delta math: what would it take for a smile to win?</h3>
+<p>Suggestions are made <i>within</i> a cluster (top-N by score), so the question is: how big a score delta can each signal produce between two frames of the same scene?</p>
+<ul>
+  <li><b>Eyes fully closed → fully open</b> is worth <b>0.12</b>. Because sharpness enters as <code>0.45·ln(sharp)</code>, that equals a sharpness <i>ratio</i> of only <code>e^(0.12/0.45)</code> ≈ <b>1.31</b>. So a photo where someone is blinking beats the open-eyed frame whenever it is ≳31% "sharper" — and raw Laplacian variance routinely swings far more than 31% between burst frames (hand shake, micro-focus, subject motion).</li>
+  <li><b>Exposure contaminates the comparison — measured:</b> the identical image at 55% brightness has its Laplacian variance drop from 241 → 73 (−70%; it scales as brightness², verified empirically at 100/70/55/40% → 241/118/73/39). In the live run this cost the darker frame <b>0.54</b> via the "sharpness" term but only <b>0.04</b> via the actual brightness term — the formula punished the same lighting difference <b>14× harder through the wrong channel</b>. A modest exposure variation between two frames (auto-exposure flicker, cloud passing) therefore outguns every face signal combined (~0.27 realistic swing).</li>
+  <li><b>Share-of-total, for context:</b> in the live run the sharpness term was 85–97% of every photo's score. That doesn't decide verdicts by itself (deltas do), but it does make the <i>displayed</i> score and cross-group comparisons meaningless — a flat gray PNG posted the highest score of all 15 photos.</li>
+</ul>
+<p><b>Net effect:</b> the expensive face analysis is computed, stored, shown in tooltips — and can only tiebreak when two frames happen to land within a ~±30% sharpness band <i>and</i> identical exposure. That's rare, so the differentiator is mostly decorative today.</p>
+
+
+<p><b>Balanced view:</b> for the narrow job of "which of these near-identical frames is the least blurry," sharpness-first is defensible and it worked live — the heavily-blurred frames correctly sank to ARCHIVE in both test clusters. The failure is specifically the <i>tie-breaking judgment</i>: when two frames are both acceptably sharp, today's math can't do what a human does ("both fine, but keep the one where nobody's blinking"). SCORE-01 + SCORE-02 are what unlock that — and both are contained changes to one file.</p>
+
+<h2 id="distill">G. Clustering &amp; the end-to-end test: "distill the good photos from a vacation folder"</h2>
+<p class="lead"><b>Verdict on the core mission: PhotoBrain currently curates <i>redundancy</i>, not <i>quality</i>.</b> It reliably finds exact duplicates and derived copies and trims within those groups — but every photo that has no near-duplicate is auto-marked KEEP, no matter how bad it is. In the live run, the second-worst photo in the whole session (a heavily blurred frame, score 0.32) and even a <b>corrupt, half-unreadable file</b> both received KEEP, because each sat in its own single-photo cluster. In a real vacation folder — where most junk is standalone (blurry walking shots, accidental pocket photos, dark interiors) rather than burst redundancy — the tool's promise silently skips the majority of the junk.</p>
+
+<h3>What the clustering does well, and its honest limits</h3>
+<ul>
+  <li><b>Live results were correct:</b> all three planted groups were found (4-photo burst, 3-photo burst, 3 exact copies), exact-dup groups keep exactly one, blurred members were archived, and distinct scenes stayed apart. Union-Find with per-SHA representatives is a sound, deterministic design.</li>
+  <li><b>But the test was structurally easy — a caveat on my own audit:</b> measured pHash distances between the derived variants were <b>0–2 bits</b> (pHash is DCT-based and deliberately robust to blur and brightness), while distinct scenes sat at ≥26. Any threshold from ~3 to ~25 would have produced identical clusters. The live run therefore validates the plumbing, <b>not</b> the threshold.</li>
+  <li><b>Threshold 17 of 64 bits is aggressive and was tuned by eye, not by data</b> (commit history: 8 → 12 → 17). Since pHash barely moves under blur/exposure, the variance that drove the threshold up must come from angle/motion differences between real burst frames — exactly the regime where a loose threshold plus transitive Union-Find chaining (A~B, B~C ⇒ A,B,C together even if A≁C) starts merging genuinely different photos. Over-merging is the <i>dangerous</i> direction: "keep top 2" then archives distinct memories. Under-merging is safe but weakens distillation (both frames auto-KEEP).</li>
+  <li><b>Time is computed but never used:</b> EXIF event grouping exists, yet clustering compares every photo against every photo across the whole folder — day-1 beach horizons can merge with day-3 beach horizons. Real burst groups are near-identical <i>and seconds apart</i>; ignoring time throws away the strongest available prior (and is also why the scan is O(n²)).</li>
+</ul>
+
+
+
+<p><b>The end-to-end scoreboard for the mission "distill quality pictures from a big folder":</b> redundant photos (bursts, copies) — <span class="badge b-good">works today</span>, subject to the threshold caveats; picking the <i>human-best</i> frame within a group — <span class="badge b-med">broken until SCORE-01/02</span>; catching standalone junk — <span class="badge b-high">missing until DISTILL-01/02</span>; not merging distinct memories at scale — <span class="badge b-med">unproven until CLUST-01/02</span>. All four are contained, local-only changes in <code>core/</code>, and together they make the app's actual pitch true.</p>
+  </details>
+  <details id="report-plan">
+    <summary>The plan — phases in order</summary>
+    <span id="plan"></span>
+<div class="phase">
+  <h3>Now (10 Oct) — Make the ranking right, before launch <span class="badge b-eff">≈ 2–3 weeks</span></h3>
+  <p><b>Goal: the app's best-of-group pick matches a careful human's on a measured majority of real groups.</b> Exit test: <code>scripts/eval_ranking.py</code> on Nitin's labelled set reports best-pick agreement and junk catch rate, and each item below improved (or did not lower) them. P0–P2 below are historical — almost all shipped in July.</p>
+  <ol>
+    <li><b>RANK-01</b> labelled set + scorecard (Nitin ~45 min to pick; the rest is code) — every later step is measured against it</li>
+    <li><b>UX-16</b> sideways thumbnails + <b>RANK-07</b> rotation-aware fingerprints (one small change, same root cause)</li>
+    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero" (shipped 29 Dec)</li>
+    <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness (shipped 29 Dec, except grain on faces)</li>
+    <li><b>RANK-08</b> expression weights decided by data; <b>ADOPT-09</b> README claims corrected</li>
+    <li><b>RANK-10</b> show why each pick was made</li>
+    <li><b>RANK-09</b> local aesthetic model + <b>CLUST-04</b> same-moment grouping — after Nitin's size decision</li>
+    <li>Then resume launch: ADOPT-04/05/07, with the measured agreement number as the headline</li>
+  </ol>
+</div>
+<p>Sequencing logic: never invite the public to a tool that can strand their files (P0 before promotion); the launch checklist is mostly non-code and can overlap (P1); delight features drive word-of-mouth after launch (P2); scale work matters once real users bring real libraries (P3).</p>
+
+<div class="phase">
+  <h3>P0 — Make it safe <span class="badge b-eff">≈ 1–2 weeks</span></h3>
+  <p><b>Goal: no way to lose a user's files or decisions.</b> Exit test: kill the process mid-apply → relaunch → app reconciles and undo works; undo → re-apply works; close mid-review → verdicts survive.</p>
+  <ol>
+    <li><b>SAFE-01</b> write-ahead undo journal (the one Critical)</li>
+    <li><b>SAFE-02 + SAFE-04</b> fix the applied-flag lifecycle (undo resets it; skipped clusters aren't marked)</li>
+    <li><b>SAFE-03</b> persist verdicts on change/close</li>
+    <li><b>SAFE-05</b> unicode-safe image reads (silently-wrong verdicts are worse than crashes)</li>
+    <li><b>SAFE-06, SAFE-07, SAFE-08</b> journal-on-failure, SQLite-per-thread, new-scan confirmation</li>
+    <li><b>TEST-01 (targets 1–2) + TEST-02</b> file-ops & clustering tests + CI, so P0 can't regress</li>
+    <li><b>SAFE-09..12</b> hardening batch as time allows</li>
+  </ol>
+</div>
+
+<div class="phase">
+  <h3>P1 — Make it launchable <span class="badge b-eff">≈ 1–2 weeks, overlaps P0</span></h3>
+  <p><b>Goal: a stranger can find, trust, download, and successfully run it.</b> Exit test: fresh Windows VM, download from GitHub Release, first scan of a HEIC-free folder works offline end-to-end.</p>
+  <ol>
+    <li><b>ADOPT-01</b> choose &amp; add the license (decision needed from Nitin: MIT vs Apache-2.0)</li>
+    <li><b>ADOPT-03</b> bundle mediapipe models; atomic download fallback</li>
+    <li><b>ADOPT-02</b> upx off, SignPath application, winget manifest</li>
+    <li><b>ADOPT-06</b> pinned requirements, opencv-headless, clean-VM smoke test</li>
+    <li><b>SCORE-01 + SCORE-02</b> normalize the score terms &amp; fix exposure handling — the differentiator ("best-shot picking") must actually work <i>before</i> you market it. Small, contained change; the highest-value non-safety fix in the whole backlog. <b>DISTILL-02</b> (don't KEEP corrupt files) rides along for pennies.</li>
+    <li><b>CLUST-02</b> validate the clustering threshold on ~100 labeled real-photo pairs — an afternoon of work that de-risks the scariest failure mode (merging distinct memories) and yields README-worthy accuracy numbers.</li>
+    <li><b>ADOPT-04 + ADOPT-05 + ADOPT-08</b> README rewrite with GIF/screenshots, repo metadata, v1.0 Release, privacy-led pitch</li>
+    <li><b>UX-14 + UX-15</b> settings presets & first-run explainer (the two cheapest adoptability wins in the app itself)</li>
+    <li><b>UX-09, UX-10 (empty state), UX-11</b> small polish that first-time users hit in minute one</li>
+  </ol>
+</div>
+
+<div class="phase">
+  <h3>P2 — Make it lovable <span class="badge b-eff">≈ 3–4 weeks</span></h3>
+  <p><b>Goal: the review experience itself becomes the reason people recommend it.</b></p>
+  <ol>
+    <li><b>UX-01 + UX-02 + UX-03 + UX-04</b> all image work off the UI thread; debounced zoom (the app suddenly feels native)</li>
+    <li><b>FEAT-01</b> side-by-side compare view (flagship feature of this phase)</li>
+    <li><b>UX-06</b> verdict-level undo; <b>UX-05</b> shortcut discoverability; <b>UX-07</b> shortcut scoping</li>
+    <li><b>FEAT-02</b> HEIC/WEBP support; <b>FEAT-03</b> multi-select; <b>FEAT-04</b> "you'll free X GB" framing</li>
+    <li><b>UX-08</b> humanize the cluster list; <b>UX-12</b> colorblind badges + grid keyboard nav</li>
+    <li><b>UX-13</b> QSettings persistence, one QSS theme, dark mode, DPI-aware pixmaps</li>
+    <li><b>DISTILL-01</b> "low quality, no duplicates" review lane (unlocked by SCORE-01/02) — turns the tool from a duplicate-trimmer into an actual folder distiller, and no free competitor has it; <b>DISTILL-03</b> quality-gap-aware keep counts</li>
+    <li><b>CLUST-01</b> time-gated clustering / burst detection (also the first step of P3's scale work)</li>
+    <li><b>SCORE-03 + SCORE-04</b> user-facing rating (drop the raw float) + worst-face expression penalty; <b>FEAT-05</b> sort/search/progress/export; <b>QUAL-01</b> face-confidence setting + boxes; <b>ADOPT-07</b> launch posts once the compare view ships</li>
+    <li><b>SCORE-05</b> (stretch) tunable/learned scoring; <b>CLUST-03</b> "possible series" hints — the long-term moat</li>
+  </ol>
+</div>
+
+<div class="phase">
+  <h3>P3 — Make it scale <span class="badge b-eff">≈ 2–3 weeks, demand-driven</span></h3>
+  <p><b>Goal: honest support for 50k+ photo libraries.</b></p>
+  <ol>
+    <li><b>PERF-01</b> numpy-popcount / BK-tree clustering (drop the "~5,000 photos" caveat)</li>
+    <li><b>PERF-02</b> multiprocess the face phase; <b>PERF-03</b> decode once per photo</li>
+    <li><b>PERF-04</b> cluster-diameter cap (over-merge protection that also improves quality at any size)</li>
+    <li><b>PERF-05</b> thumbnail draft-mode + sha-keyed cache; <b>TEST-03</b> the enabling refactors along the way</li>
+    <li>Then, by user demand: FEAT-06 items (multi-folder, portable mode, RAW, video)</li>
+  </ol>
+</div>
+
+
+  </details>
+  <details id="report-decisions">
+    <summary>All open decisions for Nitin (including older ones)</summary>
+    <span id="decisions"></span>
+<ul>
+  <li><b>(10 Oct) Add a "does this look like a good photo" model? (RANK-09)</b> Options: <i>none</i> (download stays ~120 MB; ranking stays "junk filter + faces"), <i>small</i> (~20–30 MB extra; a modest gain on composition/light), or <i>CLIP-based</i> (~150–350 MB extra; the biggest gain, and it also enables same-moment grouping, content search and learning your taste). All run offline. <b>Recommendation: CLIP-based</b> — it is the only option that makes "shortlist my best photos" work on scenery, and its extra uses pay for the download size. Decide after RANK-01 so the gain can be measured.</li>
+  <li><b>(10 Oct) Hold the public launch until the ranking is measured?</b> Recommendation: yes — ADOPT-04/05/07 wait for RANK-01–06.</li>
+  <li><b>License</b> (blocks P1): MIT (simplest, most contributor-friendly) vs Apache-2.0 (patent grant). Recommendation: MIT.</li>
+  <li><b>Name check before launch:</b> "PhotoBrain" — worth a quick trademark/app-store search before investing in branding.</li>
+  <li><b>Python version target:</b> mediapipe wheels lag CPython releases (no 3.13 at research time; this audit's venv used 3.13 successfully with the current pin — verify before pinning). Recommendation: declare 3.10–3.12 officially, test 3.13.</li>
+  <li><b>Scale ambition:</b> if 50k+ libraries are a launch goal, pull PERF-01 into P2; if "family folder cleanup" (≤10k) is the wedge, P3 can wait for user demand.</li>
+</ul>
+
+
+  </details>
+  <details id="report-history">
+    <summary>The July 2026 verdict and how the audit was produced (kept for history)</summary>
+    <p class="sub">Produced 11 Jul 2026 · full code audit (all ~4,900 lines) + live run of the app through scan → review → apply → undo + market research on competitors and distribution. Updated as implementation lands; green <b>SHIPPED</b> badges are verified completed work. <b>Re-audited 10 Oct 2026 for ranking effectiveness</b> — see <a href="#ranking">section 0</a>.</p>
+    <p class="lead"><b>The July verdict (kept for history — 29 of 61 items shipped at the time):</b> The three things that made the original audit nervous are now <b>fixed and validated on real photo libraries</b>: (1) every data-safety hole is closed — the undo journal is crash-safe, applied-state survives undo, decisions autosave, and it's all regression-tested (all 12 SAFE items shipped); (2) the "best shot" differentiator actually works now — the quality score is normalized so face/expression signals decide picks, standalone junk is surfaced not auto-kept, and it holds up on real bursts (SCORE + DISTILL threads complete); (3) the engine is fast and honest at scale — face detection is parallelized ~3×, decoding is shared, the cache self-manages, and the over-merge-at-scale bug is fixed. What remains is not correctness, it's <b>reach and polish</b>: the launch shopfront (screenshots, a signed release, repo description — mostly non-code, needs Nitin), and the review experience (a side-by-side compare view, shortcut discoverability, dark mode). The core product is real and trustworthy; the next gains are in making people find it and enjoy it.</p>
+  </details>
+  <p class="foot">Method: three parallel deep audits (core+workers+packaging · UI/UX · market research with cited sources) + a live instrumented run on a 15-photo synthetic set (exact dupes, near-dupes, EXIF events, a corrupt JPEG, nested folders) driving scan → review → apply → undo → re-apply. Items tagged VERIFIED LIVE were reproduced first-hand on 11 Jul 2026. Line numbers refer to the tree at commit e3f60d0. This file is the canonical app backlog per vault governance (<code>docs/backlog.html</code>); update item statuses in place as work lands.</p>
+</section>
+</div>
+<script>
+// A link to a section opens the fold that holds it.
+function openLinked() {
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  const fold = target && target.closest("details");
+  if (fold) { fold.open = true; target.scrollIntoView(); }
+}
+addEventListener("hashchange", openLinked);
+openLinked();
+</script>
+</body>
+</html>
