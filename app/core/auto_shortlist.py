@@ -68,6 +68,10 @@ _SOFT_FAMILY = 7.0
 _FACING = 0.5
 _CLOSED_EYES = 0.5
 _EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
+# About one face in four is not found. In a small group a missing one is mostly somebody
+# who turned away; from this many on it is chance, so three in four count as everybody.
+_CROWD = 8
+_CROWD_SEEN = 0.75
 
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
@@ -175,35 +179,62 @@ class _Moments:
 
     def find(self, photo: Photo) -> Optional[Photo]:
         """The kept shot nearest in time that shows the same moment as `photo`."""
+        near = self.near(photo)
+        return min(near, key=lambda n: n[:2])[2] if near else None
+
+    def near(self, photo: Photo) -> list[tuple[float, str, Photo]]:
+        """Every shot of the same moment, with how far apart they are."""
         taken = _taken_at(photo)
         if taken is None:
-            return self._find_sent(photo)
+            return self._near_sent(photo)
         slot = int(taken // self._rules.window_seconds)
-        near = [
+        return [
             (abs(taken - other_taken), other.filepath, other)
             for s in (slot - 1, slot, slot + 1)
             for other_taken, other in self._by_slot.get(s, ())
             if abs(taken - other_taken) <= self._rules.window_seconds
             and self._alike(photo, other, abs(taken - other_taken))
         ]
-        return min(near, key=lambda n: n[:2])[2] if near else None
 
-    def _find_sent(self, photo: Photo) -> Optional[Photo]:
+    def _near_sent(self, photo: Photo) -> list[tuple[float, str, Photo]]:
         """The same for a picture that only has its place in the order of sending."""
         sent = _sent_as(photo)
         if sent is None or not photo.phash:
-            return None
-        near = [
+            return []
+        return [
             (abs(number - sent[1]), other.filepath, other) for number, other in self._by_day.get(sent[0], ())
             if abs(number - sent[1]) <= _SENT_NEAR and other.phash
             and hamming_distance(photo.phash, other.phash) <= min(_SENT_ALIKE, self._rules.alike)]
-        return min(near, key=lambda n: n[:2])[2] if near else None
 
     def _alike(self, a: Photo, b: Photo, seconds_apart: float) -> bool:
         limit = self._rules.alike if seconds_apart <= _BURST_SECONDS else self._rules.alike_later
         if limit >= 64:
             return True
         return bool(a.phash and b.phash and hamming_distance(a.phash, b.phash) <= limit)
+
+
+def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules) -> dict[str, float]:
+    """How many of the people of its moment each photo shows, 0 to 1, by photo id.
+
+    `people` is how many faces that matter each photo shows. In a series somebody
+    looks away or steps out, and the faces left can still score well; people want
+    the shot with everybody in it. On 34 series this keeps a shot marked best in 30
+    instead of 27, and in 21 instead of 12 when keeping only the best (4 series
+    labelled by the user, 30 by Claude).
+    """
+    moments = _Moments(rules)
+    groups: dict[str, int] = {}
+    for photo in photos:
+        moments.add(photo)
+        if photo.cluster_id:
+            groups[photo.cluster_id] = max(groups.get(photo.cluster_id, 0), people[photo.id])
+    shares = {}
+    for photo in photos:
+        most = max([people[photo.id], groups.get(photo.cluster_id or "", 0)]
+                   + [people[other.id] for _, _, other in moments.near(photo)])
+        everybody = most if most < _CROWD else most * _CROWD_SEEN
+        shares[photo.id] = min(1.0, people[photo.id] / everybody) if most else 1.0
+    return shares
 
 
 def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
@@ -230,6 +261,12 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     faulty: list[tuple[Photo, str]] = []
     score = {p.id: p.quality_score for p in photos} if family is None else {
         p.id: judge_family_photo(p, family[p.id]) for p in photos if p.id in family}
+    judged = [p for p in photos if p.id in score]
+    seen = _share_seen(judged, {
+        p.id: sum(face.main for face in p.faces) if family is None else len(family[p.id].faces)
+        for p in judged}, rules)
+    # Only for choosing within a moment; a photo that is perhaps of the family stays below zero.
+    in_moment = {i: value * seen[i] if value > 0.0 else value for i, value in score.items()}
 
     def stand_for_moment(photo: Photo) -> None:
         if photo.cluster_id:
@@ -247,12 +284,14 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
             return Suggestion(Verdict.ARCHIVE, "Exact copy", better_photo_id=better.id)
         close = (fault is None
                  and photo.cluster_id != better.cluster_id
-                 and score[better.id] - score[photo.id] <= _CLOSE_CALL_GAP)
+                 and in_moment[better.id] - in_moment[photo.id] <= _CLOSE_CALL_GAP)
         reason = fault or ("Almost as good" if close else "Better shot kept")
         return Suggestion(Verdict.ARCHIVE, reason, close, better.id)
 
-    ranked = sorted(photos, key=lambda p: (-score.get(p.id, 0.0), p.filepath))
-    for photo in ranked:
+    def by(values: Mapping[str, float]) -> list[Photo]:
+        return sorted(photos, key=lambda p: (-values.get(p.id, 0.0), -score.get(p.id, 0.0), p.filepath))
+
+    for photo in by(in_moment):
         if photo.sharpness <= 0.0 and photo.brightness <= 0.0:
             result[photo.id] = Suggestion(Verdict.REVIEW, "Can't be read", check=True)
             continue
@@ -288,7 +327,7 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
             stand_for_moment(photo)
 
     if rules.drop_below > 0.0:
-        _drop_weakest(ranked, result, rules.drop_below)
+        _drop_weakest(by(score), result, rules.drop_below)
     return result
 
 

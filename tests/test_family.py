@@ -376,7 +376,7 @@ class FamilyShortlistTests(unittest.TestCase):
 
     def test_the_shot_where_family_looks_good_beats_the_better_photo(self):
         crowd = _party()
-        small_and_soft = Face(0.4, 0.2, 0.03, 0.04, False, 25.0, 0.3, 0.0, 0.4)
+        small_and_soft = Face(0.4, 0.2, 0.03, 0.04, True, 25.0, 0.3, 0.0, 0.4)
         crowd.add("mum", at=90_000, face=small_and_soft, score=0.9, phash="ff00ff00ff00ff00")
         crowd.add("mum", at=90_003, face=GOOD, score=0.6, phash="ff00ff00ff00ff01")
         result = self._suggest(crowd, ("p0", "p1", "p2", "p3", "p10", "p11"))

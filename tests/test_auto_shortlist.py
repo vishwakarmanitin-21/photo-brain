@@ -4,7 +4,8 @@ import unittest
 from datetime import datetime, timedelta
 
 from app.core.auto_shortlist import Amount, apply_suggestions, find_fault, suggest
-from app.core.models import Photo, Verdict
+from app.core.family import FamilyMatch
+from app.core.models import Face, Photo, Verdict
 
 START = datetime(2026, 11, 30, 10, 0, 0)
 LOOK_A, LOOK_A2, LOOK_B = "ff00ff00ff00ff00", "ff00ff00ff00ffff", "00ff00ff00ff00ff"   # 8 apart; 64 apart
@@ -66,6 +67,55 @@ class MomentTests(unittest.TestCase):
     def test_exact_copy_says_so(self):
         photos = [_photo("a", 0, sha256="same", cluster_id="g"), _photo("b", 0, sha256="same", cluster_id="g")]
         self.assertEqual("Exact copy", suggest(photos)["b"].reason)
+
+
+def _faces(main, passers_by=0):
+    return tuple(Face(0.1, 0.1, 0.1, 0.1, main=k < main, sharpness=90.0, eyes_open=0.9, frontal=0.9)
+                 for k in range(main + passers_by))
+
+
+class EverybodySeenTests(unittest.TestCase):
+    """In a series, the shot with everybody in it wins over a slightly better one without."""
+
+    def _pair(self, many, few, look=LOOK_A2, at=5):
+        return [_photo("many", 0, 0.65, faces=_faces(many)), _photo("few", at, 0.72, look, faces=_faces(few))]
+
+    def test_shot_showing_everybody_is_kept(self):
+        photos = self._pair(3, 2)
+        self.assertEqual({"many"}, _kept(photos))
+        result = suggest(photos)["few"]
+        self.assertEqual(("Better shot kept", "many", False), (result.reason, result.better_photo_id, result.check))
+
+    def test_it_also_holds_within_a_group_without_times(self):
+        photos = [_photo(p.id, None, p.quality_score, faces=p.faces, cluster_id="g") for p in self._pair(2, 1)]
+        self.assertEqual({"many"}, _kept(photos))
+
+    def test_other_moments_do_not_count(self):
+        for photos in (self._pair(3, 1, look=LOOK_B), self._pair(3, 1, at=600)):
+            self.assertEqual({"many", "few"}, _kept(photos))
+
+    def test_passers_by_do_not_count(self):
+        photos = [_photo("street", 0, 0.65, faces=_faces(1, passers_by=5)), _photo("clean", 5, 0.72, faces=_faces(1))]
+        self.assertEqual({"clean"}, _kept(photos))
+
+    def test_one_face_more_in_a_crowd_decides_nothing(self):
+        self.assertEqual({"few"}, _kept(self._pair(9, 8)))
+        self.assertEqual({"many"}, _kept(self._pair(12, 7)))
+
+    def test_a_spoiled_shot_does_not_win_by_showing_more_people(self):
+        spoiled = _photo("many", 0, 0.65, faces=_faces(3), face_count=3, face_sharpness=5.0)
+        self.assertEqual({"few"}, _kept([spoiled, self._pair(3, 2)[1]]))
+
+    def test_the_weakest_of_an_event_are_still_the_ones_with_the_lowest_score(self):
+        # Showing few of the people of its moment says nothing about a shot kept on its own.
+        photos = [_photo(f"p{i}", i * 600, 0.5 + i * 0.05, faces=_faces(1)) for i in range(4)]
+        self.assertEqual({"p2", "p3"}, _kept(photos, Amount.BEST))
+
+    def test_with_my_family_only_family_counts(self):
+        group, pair = _photo("many", 0, 0.7, faces=_faces(6)), _photo("few", 5, 0.7, faces=_faces(2))
+        one, both = FamilyMatch(True, group.faces[:1]), FamilyMatch(True, pair.faces[:2])
+        kept = {i for i, s in suggest([group, pair], family={"many": one, "few": both}).items() if s.verdict == Verdict.KEEP}
+        self.assertEqual({"few"}, kept)
 
 
 class FaultTests(unittest.TestCase):
