@@ -276,7 +276,7 @@ class ApplyConfirmDialog(QDialog):
         if keep > 0:
             line(f"Keep: {photos(keep, keep_bytes)}, moved to the folder 03_KEEP")
         if archive > 0:
-            line(f"Set aside: {photos(archive, archive_bytes)}, moved to a separate folder")
+            line(f"Set aside: {photos(archive, archive_bytes)}, moved to 05_SET_ASIDE (exact copies to 04_DUPLICATES)")
         if delete > 0:
             line(f"Recycle Bin: {photos(delete, delete_bytes)}", bold=True)
         if review > 0:

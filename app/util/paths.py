@@ -10,15 +10,15 @@ LOGS_DIR = "logs"
 DB_FILENAME = "session.db"
 
 KEEP_FOLDER = "03_KEEP"
-ARCHIVE_DUPES_FOLDER = "04_ARCHIVE_DUPES"
-ARCHIVE_LOW_QUALITY_FOLDER = "05_ARCHIVE_LOW_QUALITY"
+DUPLICATES_FOLDER = "04_DUPLICATES"
+SET_ASIDE_FOLDER = "05_SET_ASIDE"
 
-SKIP_DIRS = frozenset({
-    PHOTOBRAIN_DIR,
-    KEEP_FOLDER,
-    ARCHIVE_DUPES_FOLDER,
-    ARCHIVE_LOW_QUALITY_FOLDER,
-})
+# Photos sorted before 2026-12-29 are in folders with these names, which called a
+# good photo that was only second best "low quality" (UX-28).
+_OLD_OUTPUT_FOLDERS = ("04_ARCHIVE_DUPES", "05_ARCHIVE_LOW_QUALITY")
+OUTPUT_FOLDERS = (KEEP_FOLDER, DUPLICATES_FOLDER, SET_ASIDE_FOLDER) + _OLD_OUTPUT_FOLDERS
+
+SKIP_DIRS = frozenset({PHOTOBRAIN_DIR, *OUTPUT_FOLDERS})
 
 # .heic/.heif decode via pillow-heif; .webp is native to Pillow (FEAT-02).
 SUPPORTED_EXTENSIONS = frozenset({

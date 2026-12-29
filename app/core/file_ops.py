@@ -11,7 +11,7 @@ from send2trash import send2trash
 from app.core.models import Photo, Verdict, DupType, ApplyLogEntry
 from app.core.session_store import SessionStore
 from app.util.paths import (
-    KEEP_FOLDER, ARCHIVE_DUPES_FOLDER, ARCHIVE_LOW_QUALITY_FOLDER,
+    KEEP_FOLDER, DUPLICATES_FOLDER, SET_ASIDE_FOLDER, OUTPUT_FOLDERS,
     get_output_dir, get_log_dir, resolve_collision,
     extended_path, move_no_overwrite, copy_no_overwrite,
 )
@@ -209,13 +209,7 @@ class FileOperator:
         if photo.verdict == Verdict.KEEP:
             return KEEP_FOLDER
 
-        # ARCHIVE — determine archive folder by dup type
-        if photo.dup_type == DupType.EXACT:
-            return ARCHIVE_DUPES_FOLDER
-        elif photo.dup_type == DupType.NEAR:
-            return ARCHIVE_LOW_QUALITY_FOLDER
-        else:
-            return ARCHIVE_LOW_QUALITY_FOLDER
+        return DUPLICATES_FOLDER if photo.dup_type == DupType.EXACT else SET_ASIDE_FOLDER
 
     def _write_logs(self, entries: list[ApplyLogEntry], timestamp: str):
         log_dir = get_log_dir(self.source_folder)
@@ -267,11 +261,11 @@ class FileOperator:
                     "deleted": sum(1 for e in entries if e.verdict == "DELETE"),
                     "archived_dupes": sum(
                         1 for e in entries
-                        if e.destination_folder == ARCHIVE_DUPES_FOLDER
+                        if e.destination_folder == DUPLICATES_FOLDER
                     ),
-                    "archived_low_quality": sum(
+                    "set_aside": sum(
                         1 for e in entries
-                        if e.destination_folder == ARCHIVE_LOW_QUALITY_FOLDER
+                        if e.destination_folder == SET_ASIDE_FOLDER
                     ),
                 },
             }
@@ -353,7 +347,7 @@ class FileOperator:
         self.store.delete_apply_log_entries(resolved_entry_ids)
 
         # Clean up empty output directories
-        for folder_name in (KEEP_FOLDER, ARCHIVE_DUPES_FOLDER, ARCHIVE_LOW_QUALITY_FOLDER):
+        for folder_name in OUTPUT_FOLDERS:
             folder_path = os.path.join(self.source_folder, folder_name)
             if os.path.isdir(folder_path) and not os.listdir(folder_path):
                 try:

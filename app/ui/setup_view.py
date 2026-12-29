@@ -110,7 +110,7 @@ class SetupView(theme.ThemedWidget):
             ("2. You check its choices",
              "It opens on the closest decisions. Change any photo with one click."),
             ("3. Your photos are sorted",
-             "Kept photos move to a folder named 03_KEEP and the rest to a folder of their own. "
+             "Kept photos move to a folder named 03_KEEP and the rest to 05_SET_ASIDE. "
              "Nothing is deleted, and one click puts everything back."),
         ):
             layout.addWidget(self.label(bold=True, text=title))

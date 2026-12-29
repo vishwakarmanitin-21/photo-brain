@@ -110,7 +110,7 @@ PhotoBrain opens on its own result. Nothing has moved yet.
 - **Keeping** and **Setting aside** — everything else, with the reason under each photo ("Best of its moment", "Better shot kept", "Eyes closed", "Faces blurred"…).
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
-Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to a separate folder. It never deletes anything, and one click puts everything back. A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
+Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back. A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
 
 ### 4. Detailed review (optional)
 
@@ -150,8 +150,8 @@ Each thumbnail shows its decision as a coloured border **and** a corner letter b
 | Decision | Destination |
 |----------|-------------|
 | KEEP | `03_KEEP/` |
-| Set aside (exact duplicate) | `04_ARCHIVE_DUPES/` |
-| Set aside (weaker shot or low quality) | `05_ARCHIVE_LOW_QUALITY/` |
+| Set aside (exact duplicate) | `04_DUPLICATES/` |
+| Set aside (weaker shot or low quality) | `05_SET_ASIDE/` |
 | DELETE | Recycle Bin (via send2trash) |
 
 A detailed log (CSV + JSON) is written for every apply operation.
@@ -316,8 +316,8 @@ your-photos/
     thumbs/             # Cached 200x200 thumbnails
     logs/               # Apply operation logs (CSV + JSON)
   03_KEEP/              # Output: kept photos
-  04_ARCHIVE_DUPES/     # Output: exact duplicate archives
-  05_ARCHIVE_LOW_QUALITY/  # Output: low quality / near-dup archives
+  04_DUPLICATES/        # Output: exact copies of a kept photo
+  05_SET_ASIDE/         # Output: weaker shots and low-quality photos
 ```
 
 ## Supported Formats

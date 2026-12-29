@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from app.core.file_ops import FileOperator, find_last_copy_deletions
 from app.core.models import DupType, Photo, Verdict
+from app.core.scanner import collect_files
 from app.core.session_store import SessionStore
 from app.util.paths import move_no_overwrite as real_move
 
@@ -155,6 +156,21 @@ class FileOperatorJournalTests(unittest.TestCase):
         self.assertEqual((1, 0), (restored, skipped))
         self.assertEqual([], self.store.get_apply_log(self.session_id))
         self.assertTrue(os.path.exists(second.filepath))
+
+    def test_weaker_shots_and_exact_copies_go_to_plainly_named_folders(self):
+        photo = self._photo()
+        photo.verdict = Verdict.ARCHIVE
+        self.assertEqual("05_SET_ASIDE", self.operator._get_dest_folder(photo))
+        photo.dup_type = DupType.EXACT
+        self.assertEqual("04_DUPLICATES", self.operator._get_dest_folder(photo))
+
+    def test_folders_from_before_the_rename_are_still_skipped_and_tidied(self):
+        for name in ("04_ARCHIVE_DUPES", "05_ARCHIVE_LOW_QUALITY", "05_SET_ASIDE"):
+            folder = os.path.join(self.source, name)
+            os.makedirs(folder)
+            with open(os.path.join(folder, "sorted.jpg"), "wb") as f:
+                f.write(b"x")
+        self.assertEqual([], [p for p in collect_files(self.source) if p.endswith("sorted.jpg")])
 
     def test_undo_resolves_write_ahead_plan_when_source_is_already_original(self):
         photo = self._photo()
