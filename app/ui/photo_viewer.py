@@ -65,7 +65,7 @@ class _Load(QRunnable):
 
 class PhotoViewer(QDialog):
     def __init__(self, photos: list[Photo], start_index: int = 0,
-                 on_verdict=None, on_undo=None, parent=None, reason_for=None):
+                 on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None):
         super().__init__(parent)
         self.setWindowTitle("PhotoBrain — photo")
         self.setWindowFlags(self.windowFlags() | Qt.Window | Qt.WindowMaximizeButtonHint)
@@ -74,6 +74,7 @@ class PhotoViewer(QDialog):
         self._on_verdict = on_verdict
         self._on_undo = on_undo
         self._reason_for = reason_for or (lambda photo: "")
+        self._names_for = names_for or (lambda photo: {})     # whose the faces are, by face
         self._faces_shown = False
         self._screen_images: OrderedDict[str, QImage] = OrderedDict()
         self._natural: dict[str, QSize] = {}
@@ -211,7 +212,7 @@ class PhotoViewer(QDialog):
         self._mark_faces()
 
     def _mark_faces(self):
-        self._view.set_marks(face_marks(self.current_photo()) if self._faces_shown else [])
+        self._view.set_marks(face_marks(self.current_photo(), self._names_for(self.current_photo())) if self._faces_shown else [])
 
     def _show_current(self):
         photo = self.current_photo()
@@ -237,7 +238,9 @@ class PhotoViewer(QDialog):
         photo = self.current_photo()
         quality = max(0, min(100, round((photo.quality_score or 0) * 100)))
         about = f"Video, {length_text(photo.duration)}" if photo.is_video else f"Quality {quality}/100"
-        self._title.setText(f"{self._index + 1} of {len(self._photos)}   ·   {photo.filename}   ·   {about}")
+        who = ", ".join(dict.fromkeys(self._names_for(photo).values()))
+        self._title.setText("   ·   ".join(text for text in (
+            f"{self._index + 1} of {len(self._photos)}", photo.filename, about, who) if text))
         color = _VERDICT_COLOR[photo.verdict]
         reason = self._reason_for(photo)
         self._verdict.setText(theme.VERDICT_LABEL[photo.verdict] + (f": {reason}" if reason else ""))

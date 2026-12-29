@@ -190,9 +190,14 @@ class FolderPeople:
                 found[other] = max(score, found.get(other, 0.0))
         return sorted(found, key=lambda g: (-found[g], g))
 
-    def family_names(self) -> list[str]:
-        """The names of the family members recognised here, most seen first."""
-        return list(dict.fromkeys(p.name for p in self.people if p.is_family and p.name))
+    def named_faces(self) -> dict[str, dict[Face, str]]:
+        """By photo id, the faces of family members with a name, and that name."""
+        found: dict[str, dict[Face, str]] = defaultdict(dict)
+        for person in self.people:
+            if person.is_family and person.name:
+                for i in self._members[person.number]:
+                    found[self._photos[self._photo_of[i]].id][self._faces[i]] = person.name
+        return dict(found)
 
     def known_names(self) -> list[str]:
         """What the user calls their family, also those not seen here."""

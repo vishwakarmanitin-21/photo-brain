@@ -4,6 +4,7 @@ This is the first screen after a scan. It opens on the photos the app is least s
 about, lets the user change any of them, and sorts the photos only when asked.
 Widgets only: deciding is app.core.auto_shortlist, moving files is the main window.
 """
+from collections import Counter
 from typing import Iterable, Mapping, Optional
 
 from PySide6.QtCore import Qt, Signal
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, explain, suggest
 from app.core.family import FamilyMatch
-from app.core.models import Cluster, Photo, Verdict
+from app.core.models import Cluster, Face, Photo, Verdict
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
 from app.ui.dialogs import _format_bytes
@@ -45,8 +46,6 @@ _TAB_EMPTY = {
     CLUTTER: "You are keeping all of them.",
 }
 
-_NAMES_SHOWN = 4
-
 
 def _count(n: int, noun: str = "photo") -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
@@ -72,6 +71,8 @@ class FinalCheckView(theme.ThemedWidget):
         self._by_amount: dict[Amount, dict[str, Suggestion]] = {}
         self._amount = Amount.BALANCED
         self._family: Optional[Mapping[str, FamilyMatch]] = None    # None: everyone's photos
+        self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
+        self._person = ""                       # show only this person's photos; "": all
         self._tab = CHECK
         self._undo: list[dict[str, tuple[Verdict, bool]]] = []
         self._build_ui()
@@ -139,7 +140,7 @@ class FinalCheckView(theme.ThemedWidget):
 
         how_many = QWidget()
         amounts = QHBoxLayout(how_many)
-        amounts.setContentsMargins(0, 0, 0, 0)
+        amounts.setContentsMargins(0, 0, 16, 0)
         amounts.setSpacing(8)
         amounts.addWidget(self.label(text="How many to keep:"))
         self._amount_group = QButtonGroup(self)
@@ -151,6 +152,14 @@ class FinalCheckView(theme.ThemedWidget):
             self._amount_buttons[amount] = button
             amounts.addWidget(button)
         choices.addWidget(how_many)
+        self._names_box = QWidget()
+        self._names_row = QHBoxLayout(self._names_box)
+        self._names_row.setContentsMargins(0, 0, 0, 0)
+        self._names_row.setSpacing(8)
+        self._names_row.addWidget(self.label(text="Look at:"))
+        self._name_buttons: dict[str, QPushButton] = {}
+        self._names_box.setVisible(False)
+        choices.addWidget(self._names_box)
         layout.addLayout(choices)
 
         tabs = QHBoxLayout()
@@ -237,9 +246,10 @@ class FinalCheckView(theme.ThemedWidget):
 
     # ── data ──
     def load(self, photos: Iterable[Photo], clusters: list[Cluster], amount: Amount, can_undo: bool,
-             family: Optional[Mapping[str, FamilyMatch]] = None, names: Iterable[str] = ()) -> None:
+             family: Optional[Mapping[str, FamilyMatch]] = None,
+             people: Optional[Mapping[str, Mapping[Face, str]]] = None) -> None:
         """Show the app's decision for every photo not sorted yet. With `family`, only
-        the photos in it are kept."""
+        the photos in it are kept. `people`: by photo, whose faces are known."""
         same_folder = bool(self._by_id)
         self._photos = list(photos)
         self._by_id = {p.id: p for p in self._photos}
@@ -248,7 +258,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._pending = sorted((p for p in self._photos if p.cluster_id not in sorted_already),
                                key=lambda p: (p.exif_datetime or "9999", p.filepath))
         self._family = family
-        self._show_names(names)
+        self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         self._amount = amount
         self._undo.clear()
@@ -274,25 +284,51 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_note.setText("Nobody from your family was recognised here." if nobody_recognised else "")
         self._people_note.setVisible(nobody_recognised)
 
-    def set_family(self, family: Optional[Mapping[str, FamilyMatch]], names: Iterable[str] = ()) -> None:
+    def set_family(self, family: Optional[Mapping[str, FamilyMatch]],
+                   people: Optional[Mapping[str, Mapping[Face, str]]] = None) -> None:
         """Keep only these photos (None: everyone's). What the user decided stays."""
         self._family = family
         self._people_note.setVisible(False)
-        self._show_names(names)
+        self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         apply_suggestions(self._pending, self.suggestions())
         self._show_whose()
         self._show_tab(self._first_tab())
         self.review_state_changed.emit()
 
-    def _show_names(self, names: Iterable[str]) -> None:
-        names = list(names)
-        if self._family is None or not names:
-            return
-        shown = names[:_NAMES_SHOWN]
-        more = len(names) - len(shown)
-        self._people_note.setText(", ".join(shown) + (f" and {more} more" if more else ""))
-        self._people_note.setVisible(True)
+    def _show_people(self, people: Optional[Mapping[str, Mapping[Face, str]]]) -> None:
+        """A button for everybody known by name here, most seen first."""
+        self._people = people or {}
+        seen = Counter(name for photo in self._pending for name in set(self._people.get(photo.id, {}).values()))
+        for button in self._name_buttons.values():
+            self._stylers.pop(button, None)
+            self._names_row.removeWidget(button)
+            button.deleteLater()
+        self._name_buttons = {}
+        for name, count in sorted(seen.items(), key=lambda s: (-s[1], s[0])):
+            # An "&" in a name would underline the next letter.
+            button = self.button(f"{name.replace('&', '&&')}  {count:,}", theme.style_choice,
+                                 f"Show only the photos with {name}. This changes no decision.")
+            theme.style_choice(button)
+            button.clicked.connect(lambda _=False, n=name: self._look_at(n))
+            self._names_row.addWidget(button)
+            self._name_buttons[name] = button
+        self._names_box.setVisible(bool(seen))
+        if self._person not in seen:
+            self._person = ""
+        self._mark_person()
+
+    def _look_at(self, name: str) -> None:
+        """Show only this person's photos, or everything again."""
+        self._person = "" if name == self._person else name
+        self._mark_person()
+        shown = self._tab if not self._person or self._in_view(self._tab) else next(
+            (tab for tab in (KEEPING, ASIDE, CLUTTER) if self._in_view(tab)), self._tab)
+        self._show_tab(shown)
+
+    def _mark_person(self) -> None:
+        for name, button in self._name_buttons.items():
+            button.setChecked(name == self._person)
 
     def only_family(self) -> bool:
         return self._family is not None
@@ -308,6 +344,7 @@ class FinalCheckView(theme.ThemedWidget):
     def reset(self) -> None:
         """Forget the folder, so the next one starts at the first tab."""
         self._photos, self._pending, self._clusters, self._by_id = [], [], [], {}
+        self._person = ""
         self._grid.set_photos([])
         self._grid.forget_pictures()
 
@@ -363,6 +400,13 @@ class FinalCheckView(theme.ThemedWidget):
         suggestions = self.suggestions()
         return [p for p in self._pending if not p.user_override and suggestions[p.id].check]
 
+    def _in_view(self, tab: str) -> list[Photo]:
+        """The photos of a tab that are shown: all, or those of one person."""
+        photos = self._in_tab(tab)
+        if not self._person:
+            return photos
+        return [p for p in photos if self._person in self._people.get(p.id, {}).values()]
+
     def _beside_kept(self, photos: list[Photo]) -> list[Photo]:
         """Put the shot that was kept in front of the ones that nearly were."""
         by_kept: dict[str, list[Photo]] = {}
@@ -381,28 +425,28 @@ class FinalCheckView(theme.ThemedWidget):
         self._tab = tab
         self._tab_buttons[tab].setChecked(True)
         self._tab_hint.setText(
-            _ASIDE_FAMILY_HINT if tab == ASIDE and self.only_family() else _TAB_TEXT[tab][1])
-        photos = self._in_tab(tab)
+            f"Only photos with {self._person}. Click the name again to see all of them. "
+            "“Sort my photos” always sorts everything." if self._person
+            else _ASIDE_FAMILY_HINT if tab == ASIDE and self.only_family() else _TAB_TEXT[tab][1])
+        photos = self._in_view(tab)
         if tab == CHECK:
             photos = self._beside_kept(photos)
         self._grid.set_photos(photos)
-        self._empty.setText(_TAB_EMPTY[tab])
+        self._empty.setText(f"No photos of {self._person} here." if self._person else _TAB_EMPTY[tab])
         self._body.setCurrentIndex(0 if photos else 1)
         self._refresh_counts()
 
     def _refresh_counts(self) -> None:
         kept = [p for p in self._pending if p.verdict == Verdict.KEEP]
-        weaker, clutter = self._in_tab(ASIDE), self._in_tab(CLUTTER)
-        aside = weaker + clutter
+        aside = self._in_tab(ASIDE) + self._in_tab(CLUTTER)
         left = len(self._pending) - len(kept) - len(aside)
         self._headline.setText(f"Keeping {len(kept):,} of {self._everything(len(self._pending))}")
         parts = [f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
         if left:
             parts.append(f"{left:,} not decided, staying where {'it is' if left == 1 else 'they are'}")
         self._subline.setText(" · ".join(parts) + ". Nothing has moved yet.")
-        for tab, count in ((CHECK, len(self._in_tab(CHECK))), (KEEPING, len(kept)), (ASIDE, len(weaker)),
-                           (CLUTTER, len(clutter))):
-            self._tab_buttons[tab].setText(f"{_TAB_TEXT[tab][0]}  {count:,}")
+        for tab, button in self._tab_buttons.items():
+            button.setText(f"{_TAB_TEXT[tab][0]}  {len(self._in_view(tab)):,}")
         self._tab_buttons[CLUTTER].setVisible(any(self._is_clutter(p) for p in self._pending))
         for amount, button in self._amount_buttons.items():
             suggestions = self._by_amount.get(amount, {})
@@ -496,7 +540,8 @@ class FinalCheckView(theme.ThemedWidget):
         if start is None:
             return
         viewer = PhotoViewer(photos, start, on_verdict=lambda photo, verdict: self._decide([photo.id], verdict),
-                             on_undo=self.undo_last_change, parent=self, reason_for=self._reason)
+                             on_undo=self.undo_last_change, parent=self, reason_for=self._reason,
+                             names_for=lambda photo: self._people.get(photo.id, {}))
         viewer.exec()
         self._grid.select(viewer.current_photo().id)
 

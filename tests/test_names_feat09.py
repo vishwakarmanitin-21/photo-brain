@@ -15,12 +15,18 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 from tests import private_profile  # noqa: F401  (never the user's real family)
 from app.core.known_people import KnownPeople
-from app.ui.final_check_view import FinalCheckView
+from app.core.auto_shortlist import Amount
+from app.ui.final_check_view import KEEPING, FinalCheckView
 from app.ui.name_card import clean_name
 from app.ui.people_dialog import PeopleDialog
+from app.ui.photo_viewer import PhotoViewer
 from tests.test_family import Crowd, _party, _person_in
 
 MUM, DAD = ("p0", "p1", "p2", "p3"), ("p1", "p2", "p4")
+
+
+def _names_in(found):
+    return {name for faces in found.named_faces().values() for name in faces.values()}
 
 
 class NamesTestCase(unittest.TestCase):
@@ -51,7 +57,7 @@ class RememberingNamesTests(NamesTestCase):
         mum = _person_in(found, *MUM)
         self.known.save(*found.learn({mum}, {mum: "Mom"}))
         found = self._next_day(crowd, ("g7", "mum"), ("g7",), ("mum",))
-        self.assertEqual(["Mom"], found.family_names())
+        self.assertEqual({"Mom"}, _names_in(found))
 
     def test_two_looks_with_one_name_are_one_person(self):
         crowd = _party()
@@ -108,7 +114,7 @@ class RememberingNamesTests(NamesTestCase):
         self.known.save(*found.learn({twin}, {twin: "Twin"}))
         self.assertEqual({"Mom": 4, "Twin": 2}, self._family())
         found.use(self.known.everyone())
-        self.assertEqual(["Twin"], found.family_names())
+        self.assertEqual({"Twin"}, _names_in(found))
 
     def test_not_family_is_remembered(self):
         crowd = _party()
@@ -279,15 +285,65 @@ class AskingTests(NamesTestCase):
         self.assertEqual({mum: "Mom"}, dialog.names())
 
 
-class NamesOnTheFinalCheckTests(NamesTestCase):
-    def test_it_says_whose_photos_are_kept(self):
+class OnePersonTests(NamesTestCase):
+    """FEAT-10: names on the faces, and the photos of one person."""
+
+    def _view(self):
+        crowd = _party()
+        found = crowd.look()
+        mum, dad = _person_in(found, *MUM), _person_in(found, *DAD)
+        self.known.save(*found.learn({mum, dad}, {mum: "Mom", dad: "Dad & co"}))
+        found.use(self.known.everyone())
         view = FinalCheckView()
         self.addCleanup(view.deleteLater)
-        view.set_family({}, ["Mom", "Dad", "Wife", "Son", "Daughter", "Me"])
-        self.assertEqual("Mom, Dad, Wife, Son and 2 more", view._people_note.text())
-        self.assertFalse(view._people_note.isHidden())
+        view.load(crowd.photos, [], Amount.BALANCED, can_undo=False, people=found.named_faces())
+        return view, crowd, found
+
+    def test_every_named_face_and_nobody_else(self):
+        _view, crowd, found = self._view()
+        named = found.named_faces()
+        self.assertEqual({*MUM, *DAD}, set(named))
+        for photo in crowd.photos:
+            for face in named.get(photo.id, {}):
+                self.assertIn(face, photo.faces)
+        self.assertEqual({"Mom", "Dad & co"}, set(named["p1"].values()))
+
+    def test_a_name_shows_only_that_persons_photos_and_decides_nothing(self):
+        view, crowd, _found = self._view()
+        before = {p.id: p.verdict for p in crowd.photos}
+        self.assertEqual({f"Mom  {len(MUM)}", f"Dad && co  {len(DAD)}"},
+                         {b.text() for b in view._name_buttons.values()})
+        headline = view._headline.text()
+        view._show_tab(KEEPING)
+        view._name_buttons["Mom"].click()
+        self.assertEqual(set(MUM), {p.id for p in view.shown_photos()})
+        self.assertEqual(f"Keeping  {len(MUM)}", view._tab_buttons[KEEPING].text())
+        self.assertEqual(headline, view._headline.text())       # sorting still means everything
+        self.assertIn("Only photos with Mom", view._tab_hint.text())
+        view._name_buttons["Dad & co"].click()
+        self.assertEqual(set(DAD), {p.id for p in view.shown_photos()})
+        self.assertFalse(view._name_buttons["Mom"].isChecked())
+        view._name_buttons["Dad & co"].click()
+        self.assertEqual(len(crowd.photos), len(view.shown_photos()))
+        self.assertEqual(before, {p.id: p.verdict for p in crowd.photos})
+
+    def test_no_names_no_buttons(self):
+        view, _crowd, _found = self._view()
+        view._name_buttons["Mom"].click()
         view.set_family(None)
-        self.assertTrue(view._people_note.isHidden())
+        self.assertTrue(view._names_box.isHidden())
+        self.assertEqual(10, len(view.shown_photos()))
+
+    def test_the_large_view_says_who_it_is(self):
+        view, crowd, _found = self._view()
+        viewer = PhotoViewer(crowd.photos, 1, names_for=lambda photo: view._people.get(photo.id, {}))
+        self.addCleanup(viewer.deleteLater)
+        self.assertIn("Mom", viewer._title.text())
+        viewer._toggle_faces()
+        self.assertIn("Mom", " ".join(mark.text for mark in viewer._view._marks))
+        viewer._go(5)       # only guests
+        self.assertNotIn("Mom", viewer._title.text())
+        self.assertEqual({""}, {mark.text for mark in viewer._view._marks})
 
 
 if __name__ == "__main__":

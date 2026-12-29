@@ -406,7 +406,7 @@ class MainWindow(QMainWindow):
             nobody_recognised=family is None and self._settings.only_family() and self._folder_people is not None)
         self.final_check_view.load(
             photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)),
-            family=family, names=self._folder_people.family_names() if family is not None else ())
+            family=family, people=self._named_faces())
         self._schedule_review_save()    # the suggestions, so the detailed review shows them too
         self._load_thumbnails(photos, self.final_check_view.shown_photos())
         self._navigate(VIEW_CHECK)
@@ -434,6 +434,10 @@ class MainWindow(QMainWindow):
 
             self._folder_people = run_with_progress(self, "Finding the people in your photos…", find)
         return self._folder_people
+
+    def _named_faces(self):
+        """Whose faces are whose, if this folder's people were looked for."""
+        return self._folder_people.named_faces() if self._folder_people is not None else {}
 
     def _family_photos(self, photos):
         """The photos to keep if only family counts, or None for everyone's."""
@@ -464,7 +468,7 @@ class MainWindow(QMainWindow):
             dialog.chosen(), dialog.names(), dialog.renamed(), dialog.strangers()))
         people.use(self._known_people.everyone())
         self._settings.save_only_family(True)
-        self.final_check_view.set_family(people.matches(dialog.chosen()), people.family_names())
+        self.final_check_view.set_family(people.matches(dialog.chosen()), self._named_faces())
 
     @Slot(bool)
     def _show_only_family(self, only_family: bool):
@@ -472,7 +476,7 @@ class MainWindow(QMainWindow):
             self._show_safely(self._switch_to_family)
         else:
             self._settings.save_only_family(False)
-            self.final_check_view.set_family(None)
+            self.final_check_view.set_family(None, self._named_faces())
 
     def _switch_to_family(self):
         people = self._find_people(self.final_check_view.get_all_photos())
@@ -480,7 +484,7 @@ class MainWindow(QMainWindow):
             self._ask_for_family()      # nobody known yet, or nobody recognised here
             return
         self._settings.save_only_family(True)
-        self.final_check_view.set_family(people.matches(people.family()), people.family_names())
+        self.final_check_view.set_family(people.matches(people.family()), self._named_faces())
 
     @Slot()
     def _forget_faces(self):
