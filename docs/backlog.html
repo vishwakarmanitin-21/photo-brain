@@ -687,6 +687,7 @@
 </noscript>
 
 <section class="summary" id="summary" aria-label="Summary">
+  <p class="lead"><b>Update, 29 Dec 2026 — the app now does the shortlisting.</b> It decides on every photo and the user does one final check (UX-27). Focus is judged on the faces (RANK-04). The next big step for family photos is FEAT-08, recognising who is in them.</p>
   <p class="lead"><b>Update, 10 Oct 2026 — the ranking is the problem now.</b> Nitin reports the app "is not able to actually effectively rank photos", and a re-audit agrees: copies and obvious junk are handled well, but the face finder misses most faces in group and travel shots, sharpness is judged on the whole frame instead of the subject, there is no sense of what makes a photo <i>good</i>, and the picks have never been measured against a human's. Ten new RANK items (plus UX-16, CLUST-04, ADOPT-09) are in <a href="#report-ranking">the ranking evidence below</a>; <b>RANK-01, a scorecard against real picks, comes first</b>. Recommend holding the public launch (ADOPT-04/05/07) until RANK-01–06 are done — launching a "best-shot picker" whose picks miss would spend the one first impression these communities give.</p>
   <div class="summary-grid">
     <div class="summary-card">
@@ -694,8 +695,8 @@
       <ol>
     <li><b>RANK-01</b> labelled set + scorecard (Nitin ~45 min to pick; the rest is code) — every later step is measured against it</li>
     <li><b>UX-16</b> sideways thumbnails + <b>RANK-07</b> rotation-aware fingerprints (one small change, same root cause)</li>
-    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
-    <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness</li>
+    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero" (shipped 29 Dec)</li>
+    <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness (shipped 29 Dec, except grain on faces)</li>
     <li><b>RANK-08</b> expression weights decided by data; <b>ADOPT-09</b> README claims corrected</li>
     <li><b>RANK-10</b> show why each pick was made</li>
     <li><b>RANK-09</b> local aesthetic model + <b>CLUST-04</b> same-moment grouping — after Nitin's size decision</li>
@@ -934,8 +935,8 @@
   <ol>
     <li><b>RANK-01</b> labelled set + scorecard (Nitin ~45 min to pick; the rest is code) — every later step is measured against it</li>
     <li><b>UX-16</b> sideways thumbnails + <b>RANK-07</b> rotation-aware fingerprints (one small change, same root cause)</li>
-    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
-    <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness</li>
+    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero" (shipped 29 Dec)</li>
+    <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness (shipped 29 Dec, except grain on faces)</li>
     <li><b>RANK-08</b> expression weights decided by data; <b>ADOPT-09</b> README claims corrected</li>
     <li><b>RANK-10</b> show why each pick was made</li>
     <li><b>RANK-09</b> local aesthetic model + <b>CLUST-04</b> same-moment grouping — after Nitin's size decision</li>
@@ -1128,7 +1129,7 @@ const ITEMS = [
   {
     id: "RANK-03",
     title: "A photo without a detected face is scored as if it scored zero on faces, not as \"faces don't apply\" (E5)",
-    status: "open",
+    status: "shipped",
     priority: "P1",
     severity: "High",
     category: "ranking",
@@ -1141,11 +1142,15 @@ const ITEMS = [
     summary: "The face/expression terms are 42% of the weight, so (a) a perfect landscape can never exceed 0.58 while a mediocre portrait reaches 0.66 — the \"All photos (ranked)\" view and \"Keep best per event\" shortlist systematically bury scenery, food, pets and documents; and (b) inside a burst, the one frame where the detector missed the face (slight turn, motion) loses 0.26 — more than a full blink costs — so detector noise, not photo quality, decides the pick. Fix: score as a weighted average over the signals that apply (renormalise weights when no face is present); within a group, if siblings have a face and this frame doesn't, treat it as \"face turned away/lost\" (a real, smaller penalty) rather than as a landscape. Re-pin `tests/test_scoring.py` deliberately; recalibrate the 0.25 junk bar with RANK-01.",
     files: ["core/scoring.py:101-135", "core/shortlist.py", "tests/test_scoring.py"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "cf806bc",
+    shipNote: "A photo without faces is scored on focus and light alone, scaled to be comparable with people photos. When one shot of a burst lost its faces, it is compared with its neighbours instead of being marked down for having nobody in it. Together with RANK-03/04/05/06: on 128 wedding photos the score agrees with Claude's own best / not-so-great split 62% of the time (was 57%; 50% is a coin toss). Not yet measured against Nitin's picks (RANK-01).",
   },
   {
     id: "RANK-04",
     title: "Sharpness is measured over the whole frame, so missed focus beats correct focus (E4: 0.79 vs 0.69)",
-    status: "open",
+    status: "shipped",
     priority: "P1",
     severity: "High",
     category: "ranking",
@@ -1158,11 +1163,15 @@ const ITEMS = [
     summary: "A portrait with a crisp face and soft background — the photo you want — loses to the frame where the camera focused on the background. Fix: when faces are found, measure sharpness on the face (ideally the eye region from the landmarks) and make that the dominant sharpness signal; with no face, use the sharpest tile of a grid (≈ the focus point) rather than the whole-frame average, so intentional background blur isn't punished.",
     files: ["core/scoring.py:29-35", "core/faces.py", "core/scanner.py"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "cf806bc",
+    shipNote: "Three quarters of the sharpness now comes from the main faces, each judged at one fixed size; the rest from the sharpest areas of the photo. Schema 9 stores the face sharpness. Together with RANK-03/04/05/06: on 128 wedding photos the score agrees with Claude's own best / not-so-great split 62% of the time (was 57%; 50% is a coin toss). Not yet measured against Nitin's picks (RANK-01).",
   },
   {
     id: "RANK-05",
     title: "Sharpness changes with resolution, so a small degraded copy can outrank the original (E1)",
-    status: "open",
+    status: "shipped",
     priority: "P1",
     severity: "High",
     category: "ranking",
@@ -1174,11 +1183,15 @@ const ITEMS = [
     summary: "Laplacian variance is per pixel, and the scan measures each file at its native size: 48 MP, 12 MP, 1600 px WhatsApp copies and screenshots are not on the same scale. Fix: measure on a fixed working size (e.g. long edge 1536 px); in a similar-shots group, break near-ties toward the larger/higher-resolution file (what dupeGuru/Czkawka do). Bonus: analysing a downsized copy (PIL `draft()` for JPEG) also cuts the dominant decode cost several-fold.",
     files: ["core/hashing.py:46-70", "core/scoring.py", "core/scanner.py:80-89"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "cf806bc",
+    shipNote: "Every photo is judged at 1600 px on its long side. On the test photos, copies at 1000 px and 640 px never beat their original.",
   },
   {
     id: "RANK-06",
     title: "Sensor grain reads as sharpness (E2: a blurred, grainy frame scores 0.53 vs 0.52 for the crisp original)",
-    status: "open",
+    status: "in-progress",
     priority: "P1",
     severity: "High",
     category: "ranking",
@@ -1191,6 +1204,8 @@ const ITEMS = [
     summary: "Worse, the contrast normalisation added in SCORE-02 multiplies the Laplacian by (64/contrast)², which amplifies grain most in dim, low-contrast shots — exactly the indoor/night photos most likely to be both noisy and soft. Fix: measure focus after a light denoise (or on the downsized copy from RANK-05, which averages grain away), cap the normalisation gain, and add a small noise penalty.",
     files: ["core/scoring.py:29-35"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    progress: "MOSTLY SHIPPED 2026-12-29 (cf806bc): light smoothing before measuring, so on a whole photo added grain no longer helps (it beats the clean original 46% of the time, about a coin toss). REMAINING: on a FACE, heavy grain still reads as sharper than the clean original 86% of the time, and a blurred, grainy face beats the clean one 39% of the time. Matters most for dim indoor shots.",
   },
   {
     id: "RANK-07",
@@ -1248,7 +1263,7 @@ const ITEMS = [
   {
     id: "RANK-10",
     title: "The app never says why it ranked a photo where it did, so a wrong pick can't be spotted or reported",
-    status: "open",
+    status: "in-progress",
     priority: "P2",
     severity: "Medium",
     category: "ranking",
@@ -1260,6 +1275,8 @@ const ITEMS = [
     summary: "The tooltip lists raw percentages; it doesn't say \"out of focus on the face\", \"eyes closed\", \"too dark\", or — critically — \"no face found\" (which today silently changes the score by up to 0.26). Fix: a one-line reason on each card and in Compare (\"★ Best: sharpest face, eyes open\"; \"Flagged: too dark\"), plus face boxes drawn in Compare (the QUAL-01 follow-up) so a missed or false face is visible at a glance. Builds trust and turns every misrank Nitin notices into a concrete bug report.",
     files: ["core/scoring.py", "ui/review_view.py", "ui/compare_dialog.py"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    progress: "REASONS SHIPPED 2026-12-29 (6323f73): every photo in the final check says why it is kept or set aside. REMAINING: the reason in the detailed review and Compare, and face boxes drawn in Compare so a missed face can be seen.",
   },
   {
     id: "RANK-11",
@@ -1647,7 +1664,7 @@ const ITEMS = [
   {
     id: "UX-22",
     title: "The review screen is at least 1,738 px wide, so it does not fit common laptop screens",
-    status: "open",
+    status: "shipped",
     priority: "P2",
     severity: "Medium",
     category: "ux",
@@ -1659,6 +1676,10 @@ const ITEMS = [
     summary: "Measured by the 10-Oct UX audit with real Windows fonts (Segoe UI 9): `ReviewView.minimumSizeHint` is 1,738 logical px wide; the filter bar alone needs 1,722 and the toolbar 1,181; the selection-hint text (app/ui/review_view.py:2027-2031) makes its row 1,046. A 1920×1080 screen at 150% is 1,280 logical px. Fix: wrap the filter bar onto two rows or move less-used filters behind 'More filters'; shorten the hint.",
     files: ["app/ui/review_view.py:2027-2031"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "6323f73",
+    shipNote: "Its rows of controls now wrap, so it fits a window 1,000 px wide (a test guards it). Looked at in light and dark at 1000 x 700.",
   },
   {
     id: "UX-23",
@@ -1683,7 +1704,7 @@ const ITEMS = [
   {
     id: "UX-24",
     title: "Apply, Delete Marked, Undo and Export Keepers freeze the window with no progress or Cancel",
-    status: "open",
+    status: "shipped",
     priority: "P2",
     severity: "Medium",
     category: "ux",
@@ -1695,6 +1716,10 @@ const ITEMS = [
     summary: "From code reading (10-Oct UX audit; confirmed 10 Oct: no QProgressDialog or setOverrideCursor anywhere in app/): `apply_verdicts` / `undo_last_apply` run on the UI thread (app/ui/main_window.py:457-458, 505-506, 636), as does Export Keepers' file copying (app/ui/review_view.py:2351). The crash-safe journal (SAFE-01) protects the files, but a user killing a 'Not responding' window is the scenario it exists for. Fix: run on a worker thread with a progress dialog; Cancel between files for apply/export (each move is already journaled).",
     files: ["app/ui/main_window.py:457-458,505-506,636", "app/ui/review_view.py:2351"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "6323f73, cbd6fb6",
+    shipNote: "Sorting, undo, delete and export run in the background behind a window with a count. No Cancel button: stopping halfway would leave a folder half sorted, and undo covers a change of mind. 141 photos sorted in 0.4 s.",
   },
   {
     id: "SAFE-13",
@@ -1711,6 +1736,60 @@ const ITEMS = [
     summary: "Found 2026-12-27 in the console output of a scan of 3,433 photos: `portable_clearcut_uploader.cc:90] Failed to send to clearcut: FAILED_PRECONDITION: Not valid for uploading until ...` (mediapipe 0.10.35, scan run from source). Not established: what the messages contain, whether any earlier or later upload succeeds, or whether the packaged app does the same. Next: capture the scan's network traffic, look for a supported way to turn the logging off or a version without it, then add a check that a scan opens no outside connection. Fix before any public launch, or correct the README's offline wording.",
     files: ["app/core/faces.py", "README.md:73"],
     createdAt: "2026-12-27",
+  },
+  {
+    id: "UX-27",
+    title: "PhotoBrain decides on every photo; the user only does a final check",
+    status: "shipped",
+    priority: "P0",
+    severity: "Critical",
+    category: "ux",
+    kind: "feature",
+    effort: "L (~2 weeks)",
+    plainSummary: "Sorting a big folder meant going through every group by hand. Now the app shortlists the whole folder and the user only checks its result.",
+    benefit: "Scan, look at the closest decisions, press one button.",
+    ifIgnored: "The app stays a review tool that leaves the work to the user.",
+    summary: "Asked for by Nitin 2026-12-29: \"The application should do the most of the part, and I should just left be for a final check before I actually discard or keep.\" app/core/auto_shortlist.py groups shots into moments by time and look, keeps the best of each and gives every photo a reason; app/ui/final_check_view.py shows the result, closest decisions first. Three levels: Keep more, Balanced, Only the best.",
+    fieldEvidence: "Tried on a copy of 141 wedding photos. Balanced keeps 90 and sets 51 aside, with 19 decisions worth a look (Keep more: 106 kept; Only the best: 19). Every set-aside photo that had a better shot was compared with it by eye (Claude's): 48 of 49 showed the same scene, after a first version got 4 of 55 wrong; the one left is under 'Worth a look'. Of the 27 photos Claude had judged 'best', Balanced keeps 21; Only the best keeps 7, so that level is not yet to be trusted. The limits were tuned on this one wedding.",
+    files: ["app/core/auto_shortlist.py", "app/ui/final_check_view.py", "app/ui/photo_grid.py", "app/ui/theme.py"],
+    createdAt: "2026-12-29",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "6323f73",
+  },
+  {
+    id: "UX-28",
+    title: "Photos set aside for a better shot land in a folder called LOW_QUALITY",
+    status: "open",
+    priority: "P2",
+    severity: "Medium",
+    category: "ux",
+    kind: "bug",
+    effort: "S (~1 day)",
+    plainSummary: "A perfectly good photo that was only the second best of its moment is moved to '05_ARCHIVE_LOW_QUALITY'.",
+    benefit: "The folder names say what is in them, for example 'Set aside'.",
+    ifIgnored: "Someone may delete that folder believing it holds only bad photos.",
+    summary: "The folder names date from before the shortlist. Renaming must keep recognising the old names: scans skip them and undo relies on the logged paths.",
+    files: ["app/core/file_ops.py", "app/core/scanner.py", "README.md"],
+    createdAt: "2026-12-29",
+  },
+  {
+    id: "PERF-12",
+    title: "A scan is a third faster; each photo is still opened more than once",
+    status: "in-progress",
+    priority: "P3",
+    severity: "Low",
+    category: "performance",
+    kind: "tech",
+    effort: "M (~3 days)",
+    plainSummary: "The scan reads the same photo from disk separately for focus and for faces.",
+    benefit: "Big folders finish sooner.",
+    ifIgnored: "Scans take somewhat longer than they need to.",
+    summary: "Measured in the real app on the 24-core PC: 141 photos from scan start to final check in 17 s (was 25 s). An estimate, not a measurement: 2,211 photos in about 4.5 minutes.",
+    progress: "FIRST PART SHIPPED 2026-12-29 (6323f73): a faster contrast measure and up to 16 face helpers, limited by cores and memory (more gained nothing). REMAINING: decode each photo once and share it between the steps.",
+    files: ["app/core/scanner.py", "app/core/sharpness.py"],
+    createdAt: "2026-12-29",
+    updatedAt: "2026-12-29",
   },
   {
     id: "UX-26",
@@ -2033,6 +2112,7 @@ const ITEMS = [
     linksTo: "RANK-02 shipped 2026-12-29, so the app now finds small faces, with its own finder run over tiles and not YuNet, which the trial used. Matching a person needs each face turned upright first: the same finder already reports eye, nose and mouth positions, which find_faces does not pass on yet. SAFE-13 matters more once the app knows who is in a photo.",
     files: ["app/core/faces.py", "app/core/session_store.py", "app/core/pipeline.py", "app/ui/review_view.py", "app/core/people.py (new)", "assets/models/"],
     createdAt: "2026-12-29",
+    modelNote: "Checked 2026-12-29: SFace is 38.7 MB (Apache 2.0, OpenCV Zoo). Its page does not state the terms of the photos it was trained on: fine to try on this PC, to be settled before a public release. Not downloaded: waiting on Nitin's yes.",
   },
   {
     id: "PERF-01",

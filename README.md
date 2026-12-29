@@ -1,6 +1,6 @@
 # PhotoBrain Desktop
 
-A local-first Windows desktop application for cleaning and organizing large batches of personal photos. PhotoBrain scans your photo folders, detects duplicates, scores image quality, detects faces, groups photos into events, and helps you decide what to keep — all without uploading anything to the cloud.
+A local-first Windows desktop application for cleaning and organizing large batches of personal photos. PhotoBrain scans your photo folders, detects duplicates, judges every photo, and shows you what it would keep and what it would set aside. You do one final check; nothing moves before that, and nothing is uploaded to the cloud.
 
 ## Features
 
@@ -10,7 +10,7 @@ A local-first Windows desktop application for cleaning and organizing large batc
 - **Expression Analysis** — scores eyes-open, smile, expression naturalness, and head pose via Face Landmarker blendshapes and transformation matrix
 - **Subject Isolation** — penalizes photos with random background bystanders (group photos are not penalized)
 - **Event Grouping** — groups photos into time-based events using EXIF date/time
-- **Smart Suggestions** — automatically suggests which photos to keep and which to archive
+- **Shortlist and Final Check** — decides on every photo, says why, and shows you the closest decisions first
 - **Visual Review** — browse clusters of similar photos with color-coded thumbnails
 - **Keyboard-Driven** — fast review workflow with single-key shortcuts (K/A/D/R)
 - **Three Verdicts** — KEEP (organized folder), ARCHIVE (safe move), DELETE (Recycle Bin)
@@ -86,7 +86,7 @@ what keeps your photos on your PC.)
 
 ### 1. Select a Folder
 
-Choose a folder containing your photos (JPEG, PNG, WEBP, HEIC/HEIF). PhotoBrain scans recursively and supports nested subdirectories.
+Choose a folder containing your photos (JPEG, PNG, WEBP, HEIC/HEIF) and click **Find my best photos**. Folders inside it are included.
 
 ### 2. Scan
 
@@ -100,18 +100,26 @@ The scan pipeline runs in the background with live progress:
 6. **Expression Analysis** — eyes-open and smile scoring for the main faces in a photo, each read on its own; small background faces are left out
 7. **EXIF Events** — groups photos by time proximity using EXIF timestamps
 8. **Cluster** — groups near-duplicates by perceptual-hash similarity **and** capture-time proximity: two photos are only grouped if their pHashes are close **and** they were taken within ~30 minutes of each other, so a coincidental hash collision between shots from different days/occasions no longer lands them in the same group. (Exact byte-identical duplicates are grouped regardless of time.)
-9. **Suggest** — marks the best N photos per cluster as KEEP, rest as ARCHIVE. Genuinely low-quality photos (blurry, or too dark/blown-out to use) — including a whole similar group where *every* frame is junk — are left flagged as **undecided (REVIEW)** rather than auto-kept or auto-moved, so you make the final call
+9. **Shortlist** — picks the best shot of every moment and gives each photo a verdict and a reason
 
-The scan summary shows detailed statistics including face distance breakdown (close-up, distant, no faces, group shots) and expression analysis count.
+### 3. Final check
 
-### 3. Review
+PhotoBrain opens on its own result. Nothing has moved yet.
 
-Browse clusters of similar photos in a visual grid:
+- **Worth a look** — the decisions it is least sure of, each beside the shot it kept instead. Often this is all you need to check.
+- **Keeping** and **Setting aside** — everything else, with the reason under each photo ("Best of its moment", "Better shot kept", "Eyes closed", "Faces blurred"…).
+- **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
+
+Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to a separate folder. It never deletes anything, and one click puts everything back. A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
+
+### 4. Detailed review (optional)
+
+For going through a folder group by group, open **Detailed review** from the final check. Similar photos are shown in a visual grid:
 
 Each thumbnail shows its decision as a coloured border **and** a corner letter badge (colour-blind safe):
 
 - **Green / `K`** = KEEP
-- **Orange / `A`** = ARCHIVE
+- **Orange / `A`** = SET ASIDE
 - **Red / `D`** = DELETE
 - **Gray / `?`** = undecided (REVIEW)
 
@@ -121,7 +129,7 @@ Each thumbnail shows its decision as a coloured border **and** a corner letter b
 
 **Compare:** `C` shows the photos you selected (`Ctrl`+click) — or the current group — side by side, up to 8. Zoom or pan one and the others follow, so you compare the same spot on every shot.
 
-**Multi-select:** `Ctrl`+click toggles individual photos, `Shift`+click selects a range, or hit **Select All Shown**. A **selection bar** under the grid then shows **"N photos selected"** with one-click **Keep / Archive / Delete Selected** (and **Clear**); the `K`/`A`/`D` keys and the on-card buttons apply to the whole selection too. It all undoes as a single step.
+**Multi-select:** `Ctrl`+click toggles individual photos, `Shift`+click selects a range, or hit **Select All Shown**. A **selection bar** under the grid then shows **"N photos selected"** with one-click **Keep Selected / Set Selected Aside / Delete Selected** (and **Clear**); the `K`/`A`/`D` keys and the on-card buttons apply to the whole selection too. It all undoes as a single step.
 
 **Hover Preview:** Hold `Alt` and hover over any thumbnail to see a full-size preview in a floating overlay — perfect for quick quality checks without opening files.
 
@@ -137,31 +145,29 @@ Each thumbnail shows its decision as a coloured border **and** a corner letter b
 
 **Best-of shortlist (O2):** **Keep Best/Event** marks the single best photo from each event as KEEP, and **Export Keepers…** copies every KEEP photo into a folder you choose — your originals stay exactly where they are.
 
-### 4. Apply
-
-When satisfied with your decisions, apply the changes:
+### 5. Where photos go
 
 | Decision | Destination |
 |----------|-------------|
 | KEEP | `03_KEEP/` |
-| ARCHIVE (exact duplicate) | `04_ARCHIVE_DUPES/` |
-| ARCHIVE (low quality / near-dup) | `05_ARCHIVE_LOW_QUALITY/` |
+| Set aside (exact duplicate) | `04_ARCHIVE_DUPES/` |
+| Set aside (weaker shot or low quality) | `05_ARCHIVE_LOW_QUALITY/` |
 | DELETE | Recycle Bin (via send2trash) |
 
 A detailed log (CSV + JSON) is written for every apply operation.
 
-**Delete Marked Now (interim):** you don't have to finish the whole batch before reclaiming space. The red **"Delete Marked (N)"** button sends *just* the photos marked for deletion to the Recycle Bin right away — your Keep/Archive decisions stay pending — so a huge folder can be cleared gradually as you go. It confirms the count first (and warns if any is the only copy), and the recycled photos drop out of the review so they never come back as broken tiles.
+**Delete Marked Now (interim):** you don't have to finish the whole batch before reclaiming space. The red **"Delete Marked (N)"** button sends *just* the photos marked for deletion to the Recycle Bin right away — your other decisions stay pending — so a huge folder can be cleared gradually as you go. It confirms the count first (and warns if any is the only copy), and the recycled photos drop out of the review so they never come back as broken tiles.
 
-### 5. Undo
+### 6. Undo
 
-Changed your mind? Click "Undo Last Apply" to restore all moved files to their original locations. (Recycle Bin deletes cannot be undone from the app.)
+Changed your mind? Click **Put photos back** after sorting, or **Undo Last Apply** in the detailed review, to restore all moved files to their original locations. (Recycle Bin deletes cannot be undone from the app.)
 
 ## Keyboard Shortcuts
 
 | Key | Action |
 |-----|--------|
 | `K` | Mark selected photo(s) as KEEP |
-| `A` | Mark selected photo(s) as ARCHIVE |
+| `A` | Set selected photo(s) aside |
 | `D` | Mark selected photo(s) as DELETE |
 | `R` | Reset selected photo(s) to undecided |
 | `Left` / `Right` | Previous / next photo in the group |
@@ -185,11 +191,10 @@ Accessible from the home screen:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| How to group photos | Similar shots | Plain-language preset for how aggressively near-duplicates are grouped: *Only near-identical* (8), *Similar shots* (11), or *Loose grouping* (24). The exact pHash Hamming-distance threshold (1–30) is available under **Advanced**. |
-| Keep per group | 2 | Number of best photos to suggest keeping per group. |
-| Event Gap (hours) | 4.0 | Time gap between EXIF timestamps to split into separate events. |
-| Face Detection | On | Enable/disable face detection and expression analysis. |
-| Face confidence | 50% | How sure the app must be before counting something as a face. Higher = fewer false faces; lower = catches fainter/distant faces. |
+| Group in detailed review | Similar shots | How alike photos must be to appear as one group there: *Only near-identical* (8), *Similar shots* (11), or *Loose grouping* (24). The exact limit (1–30) can be set too. |
+| New event after | 4 hours | A gap this long between photos starts a new event. |
+| Look for faces | On | Judge focus, open eyes and smiles on the people in each photo. |
+| How sure before it counts | 50% | How sure the app must be before counting something as a face. Higher = fewer false faces; lower = catches fainter/distant faces. |
 
 Window size, zoom level, the hide-single-photos toggle, and these settings are all remembered between launches. The app follows your Windows light/dark theme.
 
@@ -211,7 +216,7 @@ score = 0.45 * sharpness_norm      # min(1, log(sharpness+1) / log(1001))
 
 | Component | Weight | Description |
 |-----------|--------|-------------|
-| **Sharpness** | 45% | Contrast-normalized variance of the Laplacian (focus). Normalizing by image contrast means a darker exposure of the same shot does not read as "blurrier". Log-compressed and capped at a reference of 1000 (decisively sharp). |
+| **Sharpness** | 45% | Focus, as contrast-normalized variance of the Laplacian. With faces in the photo, three quarters of it is measured on the main faces, so a shot focused on the background loses. The whole photo is judged by its sharpest areas, at one fixed size and lightly smoothed, so a small copy or grain does not read as sharper. Log-compressed and capped at a reference of 1000. |
 | **Exposure** | 13% | Peaks at mid-gray (128). Overexposed (blown-out) frames are penalized exactly like underexposed ones. |
 | **Face count** | 10% | Number of detected faces, capped at 3, scaled to [0, 1]. |
 | **Eyes open** | 12% | Eyes-open score of the main faces, leaning to the worst one so a single blink counts (0 = closed, 1 = open). |
@@ -223,7 +228,8 @@ score = 0.45 * sharpness_norm      # min(1, log(sharpness+1) / log(1001))
 The upshot: between two acceptably sharp frames of the same people, the one
 with open eyes and a smile wins — a blink is no longer rescued by a slightly
 crisper frame, while a genuinely blurred frame still loses to a sharp one.
-Photos without faces compete on sharpness and exposure only. Unreadable
+Photos without faces are judged on sharpness and exposure alone, scaled so that
+scenery is not marked down for having nobody in it. Unreadable
 files are left "undecided" for manual review instead of being auto-kept.
 
 ## Measuring the ranking (scorecard)
