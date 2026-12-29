@@ -20,7 +20,12 @@ from app.ui.dialogs import (
     SettingsDialog, ApplyConfirmDialog, UndoResultDialog, _format_bytes,
     run_with_progress,
 )
+from app.ui.people_dialog import PeopleDialog
 from app.core.auto_shortlist import Amount
+from app.core.faces import can_match_faces
+from app.core.family import FolderPeople
+from app.core.known_people import KnownPeople
+from app.core.scanner import read_missing_prints
 from app.core.session_store import SessionStore
 from app.core.models import SessionStatus, Verdict
 from app.core.thumbnails import (
@@ -108,6 +113,8 @@ class MainWindow(QMainWindow):
         self.thumb_cache: ThumbnailCache | None = None
         self.preview_cache: PreviewCache | None = None
         self.preview_workers: set[PreviewWorker] = set()
+        self._known_people = KnownPeople()
+        self._folder_people: FolderPeople | None = None     # of the open folder, once asked for
 
         # Settings defaults — seeded from saved preferences so choices persist
         # across launches (UX-13).
@@ -183,6 +190,8 @@ class MainWindow(QMainWindow):
         self.final_check_view.open_kept_requested.connect(self._open_kept_folder)
         self.final_check_view.review_state_changed.connect(self._schedule_review_save)
         self.final_check_view.amount_changed.connect(self._settings.save_amount)
+        self.final_check_view.family_requested.connect(self._choose_family)
+        self.final_check_view.only_family_requested.connect(self._show_only_family)
 
     # ── Navigation ───────────────────────────────────────
 
@@ -222,6 +231,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _start_scan(self, folder: str):
         self.source_folder = folder
+        self._folder_people = None
         setup_logging(get_log_dir(folder))
 
         # A worker from a previous scan may still hold a connection to the
@@ -285,6 +295,7 @@ class MainWindow(QMainWindow):
             self._phash_threshold, self._keep_per_cluster,
             self._event_gap_hours, self._face_detection_enabled,
             face_min_confidence=self._face_min_confidence,
+            face_prints=self._remember_folder_for_faces(folder),
         )
         self.scan_worker.progress_updated.connect(self.scan_view.update_progress)
         self.scan_worker.current_file.connect(self.scan_view.update_current_file)
@@ -339,6 +350,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _resume_session(self, folder: str):
         self.source_folder = folder
+        self._folder_people = None
         setup_logging(get_log_dir(folder))
 
         db_path = get_db_path(folder)
@@ -384,11 +396,100 @@ class MainWindow(QMainWindow):
         except ValueError:
             amount = Amount.BALANCED
         self._decision_view = self.final_check_view
+        family = self._family_photos(photos)
+        # People were looked for only if the user keeps just their family's photos.
+        self.final_check_view.offer_family(
+            can_match_faces() and any(p.faces for p in photos),
+            nobody_recognised=family is None and self._settings.only_family() and self._folder_people is not None)
         self.final_check_view.load(
-            photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)))
+            photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)),
+            family=family)
         self._schedule_review_save()    # the suggestions, so the detailed review shows them too
         self._load_thumbnails(photos, self.final_check_view.shown_photos())
         self._navigate(VIEW_CHECK)
+
+    # ── My family (FEAT-08) ──────────────────────────────
+
+    def _remember_folder_for_faces(self, folder: str) -> bool:
+        """Whether a scan should describe faces: only once the user has a family here."""
+        if not (self._face_detection_enabled and can_match_faces() and self._known_people.has_family()):
+            return False
+        self._known_people.remember_folder(folder)
+        return True
+
+    def _find_people(self, photos) -> FolderPeople:
+        """Group the folder's faces into people; the first time this reads the photos."""
+        if self._folder_people is None:
+            store, session_id = self.store, self.session_id
+            self._known_people.remember_folder(self.source_folder)
+
+            def find(report):
+                prints = store.get_face_prints(session_id)
+                missing = read_missing_prints(photos, prints, report)
+                store.save_face_prints(session_id, missing)
+                return FolderPeople(photos, {**prints, **missing}, self._known_people.everyone())
+
+            self._folder_people = run_with_progress(self, "Finding the people in your photos…", find)
+        return self._folder_people
+
+    def _family_photos(self, photos):
+        """The photos to keep if only family counts, or None for everyone's."""
+        if not (self._settings.only_family() and can_match_faces() and self._known_people.has_family()
+                and any(p.faces for p in photos)):
+            return None
+        people = self._find_people(photos)
+        # Nobody recognised: setting the whole folder aside would help no one.
+        return people.matches(people.family()) or None
+
+    @Slot()
+    def _choose_family(self):
+        self._show_safely(self._ask_for_family)
+
+    def _ask_for_family(self):
+        photos = self.final_check_view.get_all_photos()
+        people = self._find_people(photos)
+        if not people.people:
+            QMessageBox.information(
+                self, "No Faces to Choose From",
+                "PhotoBrain found no faces clear enough to tell people apart in this folder.")
+            return
+        dialog = PeopleDialog(people, photos, self)
+        dialog.forget_requested.connect(self._forget_faces)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self._known_people.save(*people.learn(dialog.chosen()))
+        people.use(self._known_people.everyone())
+        self._settings.save_only_family(True)
+        self.final_check_view.set_family(people.matches(dialog.chosen()))
+
+    @Slot(bool)
+    def _show_only_family(self, only_family: bool):
+        if only_family:
+            self._show_safely(self._switch_to_family)
+        else:
+            self._settings.save_only_family(False)
+            self.final_check_view.set_family(None)
+
+    def _switch_to_family(self):
+        people = self._find_people(self.final_check_view.get_all_photos())
+        if not people.family():
+            self._ask_for_family()      # nobody known yet, or nobody recognised here
+            return
+        self._settings.save_only_family(True)
+        self.final_check_view.set_family(people.matches(people.family()))
+
+    @Slot()
+    def _forget_faces(self):
+        unreached = self._known_people.forget_everything()
+        self._folder_people = None
+        self._settings.save_only_family(False)
+        self.final_check_view.set_family(None)
+        text = "PhotoBrain no longer knows any faces."
+        if unreached:
+            text = ("Everything on this PC is erased except in these folders, which can't be reached now "
+                    "(is a drive unplugged?). Connect them and choose Forget everyone again:\n\n"
+                    + "\n".join(unreached))
+        QMessageBox.information(self, "Faces Forgotten", text)
 
     def _remember_saved(self, photos, clusters):
         """What the database holds right now — saves then write only the

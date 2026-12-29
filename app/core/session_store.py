@@ -16,7 +16,7 @@ from app.core.models import (
 
 log = logging.getLogger("photobrain.session_store")
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS session (
@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS apply_log (
     FOREIGN KEY (session_id) REFERENCES session(id)
 );
 
+CREATE TABLE IF NOT EXISTS face_prints (
+    photo_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    prints BLOB NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_photos_session ON photos(session_id);
 CREATE INDEX IF NOT EXISTS idx_photos_sha256 ON photos(sha256);
 CREATE INDEX IF NOT EXISTS idx_photos_cluster ON photos(cluster_id);
@@ -181,6 +187,17 @@ MIGRATION_V8_TO_V9 = [
 # Each face on its own, as JSON: only ever read and written with its photo.
 MIGRATION_V9_TO_V10 = [
     "ALTER TABLE photos ADD COLUMN faces TEXT",
+]
+
+
+# What tells people apart, apart from the photos: it identifies people, so it is read
+# only when needed and can be erased as a whole (app/core/known_people.py).
+MIGRATION_V10_TO_V11 = [
+    """CREATE TABLE IF NOT EXISTS face_prints (
+    photo_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    prints BLOB NOT NULL
+)""",
 ]
 
 
@@ -337,6 +354,13 @@ class SessionStore:
                 except sqlite3.OperationalError as e:
                     if "duplicate column" not in str(e).lower():
                         log.warning("Migration statement failed: %s", e)
+            self._conn.commit()
+            version = 10
+
+        if version == 10:
+            log.info("Migrating database from v10 to v11 (add face prints)")
+            for sql in MIGRATION_V10_TO_V11:
+                self._conn.execute(sql)
             self._conn.commit()
 
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -520,6 +544,9 @@ class SessionStore:
             conn.executemany(
                 "DELETE FROM photos WHERE id=?", [(pid,) for pid in photo_ids]
             )
+            conn.executemany(
+                "DELETE FROM face_prints WHERE photo_id=?", [(pid,) for pid in photo_ids]
+            )
             for row in conn.execute(
                 "SELECT id FROM clusters WHERE session_id=?", (session_id,)
             ).fetchall():
@@ -557,6 +584,21 @@ class SessionStore:
                     for p in photos
                 ],
             )
+
+    # ── Face prints ──────────────────────────────────────
+
+    def save_face_prints(self, session_id: str, prints: dict[str, bytes]):
+        """What tells people apart, by photo id. Empty for a photo without faces."""
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO face_prints (photo_id, session_id, prints) VALUES (?,?,?)",
+                [(photo_id, session_id, blob) for photo_id, blob in prints.items()],
+            )
+
+    def get_face_prints(self, session_id: str) -> dict[str, bytes]:
+        rows = self._conn.execute(
+            "SELECT photo_id, prints FROM face_prints WHERE session_id=?", (session_id,)).fetchall()
+        return {row["photo_id"]: row["prints"] for row in rows}
 
     # ── Clusters ─────────────────────────────────────────
 
@@ -725,6 +767,7 @@ class SessionStore:
     def delete_session_data(self, session_id: str):
         with self._transaction() as conn:
             conn.execute("DELETE FROM apply_log WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM face_prints WHERE session_id=?", (session_id,))
             conn.execute("DELETE FROM photos WHERE session_id=?", (session_id,))
             conn.execute("DELETE FROM clusters WHERE session_id=?", (session_id,))
             conn.execute("DELETE FROM events WHERE session_id=?", (session_id,))

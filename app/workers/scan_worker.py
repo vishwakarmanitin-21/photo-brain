@@ -29,6 +29,7 @@ class ScanWorker(QThread):
         event_gap_hours: float = 4.0,
         face_detection_enabled: bool = True,
         face_min_confidence: float = 0.5,
+        face_prints: bool = False,
     ):
         super().__init__()
         self.source_folder = source_folder
@@ -39,6 +40,7 @@ class ScanWorker(QThread):
         self.event_gap_hours = event_gap_hours
         self.face_detection_enabled = face_detection_enabled
         self.face_min_confidence = face_min_confidence
+        self.face_prints = face_prints
         self._cancelled = False
 
     def cancel(self):
@@ -111,6 +113,7 @@ class ScanWorker(QThread):
             event_gap_hours=self.event_gap_hours,
             face_detection_enabled=self.face_detection_enabled,
             face_min_confidence=self.face_min_confidence,
+            face_prints=self.face_prints,
         )
         result = analyze(files, options, hooks, self._is_cancelled)
         if result is None or self._cancelled:
@@ -118,6 +121,9 @@ class ScanWorker(QThread):
 
         # Persist everything
         self.store.update_photos_batch(result.photos)
+        if self.face_prints:
+            self.store.save_face_prints(
+                self.session_id, {p.id: p.face_prints for p in result.photos if p.face_prints})
         self.store.insert_clusters_batch(self.session_id, result.clusters)
         self.store.insert_events_batch(self.session_id, result.events)
         self.store.update_session_status(self.session_id, SessionStatus.SCANNED)

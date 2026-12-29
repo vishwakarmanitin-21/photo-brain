@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from tests import private_profile  # noqa: F401  (never the user's real family)
 from PySide6.QtWidgets import QApplication
 
 from app.ui.main_window import MainWindow

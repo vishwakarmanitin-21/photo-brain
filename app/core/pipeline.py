@@ -50,6 +50,7 @@ class AnalysisOptions:
     event_gap_hours: float = _SESSION_DEFAULTS["event_gap_hours"]
     face_detection_enabled: bool = _SESSION_DEFAULTS["face_detection_enabled"]
     face_min_confidence: float = DEFAULT_FACE_MIN_CONFIDENCE
+    face_prints: bool = False       # describe faces, to find the user's family
 
 
 @dataclass
@@ -113,7 +114,7 @@ def analyze(
         hooks.phase(PHASE_FACES)
         face_stats = detect_and_analyze_faces(
             photos, reporter("Faces"), cancelled,
-            min_confidence=options.face_min_confidence,
+            min_confidence=options.face_min_confidence, with_prints=options.face_prints,
         )
         if cancelled():
             return None

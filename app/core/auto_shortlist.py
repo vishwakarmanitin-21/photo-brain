@@ -11,8 +11,9 @@ moment, except at the strictest level.
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
+from app.core.family import FamilyMatch, judge_family_photo
 from app.core.hashing import hamming_distance
 from app.core.models import Face, Photo, Verdict
 from app.core.scoring import is_low_quality
@@ -48,12 +49,17 @@ _RULES = {
 # On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
 _SOFT_FACE = 20.0
 _SHUT_EYES = 0.35
+# Family is only called blurred when it plainly is. Of 129 family photos 30 were below
+# 20, most of them pleasant and only a little soft; below 12 none was.
+_SOFT_FAMILY = 12.0
 # One face's eyes can only be read when it faces the camera. Of 68 event faces with a
 # low eye reading, those turned this far to it and below this reading had their eyes
 # closed or down almost every time; side-on ones mostly had them open.
 _FACING = 0.5
 _CLOSED_EYES = 0.5
 _EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
+
+NOT_FAMILY = "None of your family in it"
 
 # A shot this close to the one it lost to was nearly a coin toss.
 _CLOSE_CALL_GAP = 0.02
@@ -80,6 +86,18 @@ def find_fault(photo: Photo) -> Optional[str]:
     if (0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES
             and (not photo.faces or any(_eyes_closed(face) for face in photo.faces))):
         return "Eyes closed"
+    return None
+
+
+def find_family_fault(photo: Photo, match: FamilyMatch) -> Optional[str]:
+    """What is wrong with a photo of the family. How the others look doesn't matter."""
+    if is_low_quality(photo) or not match.faces:
+        return find_fault(photo)
+    if all(0.0 < face.sharpness < _SOFT_FAMILY for face in match.faces):
+        return "Family blurred"
+    if len(match.faces) <= _EYES_MAX_FACES and any(
+            _eyes_closed(face) and face.eyes_open < _SHUT_EYES for face in match.faces):
+        return "Family’s eyes closed"
     return None
 
 
@@ -118,10 +136,6 @@ def _taken_at(photo: Photo) -> Optional[float]:
     return (taken - datetime(1970, 1, 1)).total_seconds()
 
 
-def _rank(photo: Photo):
-    return (-photo.quality_score, photo.filepath)
-
-
 class _Moments:
     """The kept shot of every moment, findable by time without comparing them all."""
 
@@ -152,18 +166,25 @@ class _Moments:
         return bool(a.phash and b.phash and hamming_distance(a.phash, b.phash) <= limit)
 
 
-def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED) -> dict[str, Suggestion]:
+def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
+            family: Optional[Mapping[str, FamilyMatch]] = None) -> dict[str, Suggestion]:
     """A suggestion for every photo, by photo id.
+
+    With `family` only photos of the user's family are kept, each judged by how the
+    family looks in it. A photo they may be in is treated as theirs and shown to the user.
 
     It depends only on the photos, not on what the user decided meanwhile: keeping
     one more shot must never make the app quietly drop another. Unreadable files
     are left undecided so they are never moved unseen.
     """
+    photos = list(photos)
     rules = _RULES[amount]
     result: dict[str, Suggestion] = {}
     moments = _Moments(rules)
     group_best: dict[str, Photo] = {}       # near-identical group -> its kept shot
     faulty: list[tuple[Photo, str]] = []
+    score = {p.id: p.quality_score for p in photos} if family is None else {
+        p.id: judge_family_photo(p, family[p.id]) for p in photos if p.id in family}
 
     def stand_for_moment(photo: Photo) -> None:
         if photo.cluster_id:
@@ -184,16 +205,22 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED) -> dict[s
             return Suggestion(Verdict.ARCHIVE, "Exact copy", better_photo_id=better.id)
         close = (fault is None
                  and photo.cluster_id != better.cluster_id
-                 and better.quality_score - photo.quality_score <= _CLOSE_CALL_GAP)
+                 and score[better.id] - score[photo.id] <= _CLOSE_CALL_GAP)
         reason = fault or ("Almost as good" if close else "Better shot kept")
         return Suggestion(Verdict.ARCHIVE, reason, close, better.id)
 
-    ranked = sorted(photos, key=_rank)
+    ranked = sorted(photos, key=lambda p: (-score.get(p.id, 0.0), p.filepath))
     for photo in ranked:
         if photo.sharpness <= 0.0 and photo.brightness <= 0.0:
             result[photo.id] = Suggestion(Verdict.REVIEW, "Can't be read", check=True)
             continue
-        fault = find_fault(photo)
+        match = None
+        if family is not None:
+            match = family.get(photo.id)
+            if match is None:
+                result[photo.id] = Suggestion(Verdict.ARCHIVE, NOT_FAMILY)
+                continue
+        fault = find_family_fault(photo, match) if match else find_fault(photo)
         if fault:
             faulty.append((photo, fault))   # only once the good shots are placed
             continue
@@ -201,7 +228,9 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED) -> dict[s
         if better is not None:
             result[photo.id] = set_aside_for(photo, better, None)
         else:
-            result[photo.id] = Suggestion(Verdict.KEEP, "Best of its moment")
+            unsure = match is not None and not match.sure
+            result[photo.id] = Suggestion(
+                Verdict.KEEP, "May be your family" if unsure else "Best of its moment", check=unsure)
             stand_for_moment(photo)
 
     for photo, fault in faulty:

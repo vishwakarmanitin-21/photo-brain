@@ -27,7 +27,7 @@ _FAKE = {
 }
 
 
-def _fake_analyze(filepath: str) -> dict:
+def _fake_analyze(filepath: str, with_prints: bool = False) -> dict:
     return dict(_FAKE[os.path.basename(filepath)])
 
 

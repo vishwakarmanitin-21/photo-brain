@@ -27,8 +27,8 @@ class ConfidenceThresholdTests(unittest.TestCase):
         """
         def fake_region(_detector, _rgb, x, y, size):
             if size == 1600:
-                return list(whole_photo)
-            return [b for b in in_tiles if x <= b[0] < x + size and y <= b[1] < y + size]
+                return [(*b, ()) for b in whole_photo]
+            return [(*b, ()) for b in in_tiles if x <= b[0] < x + size and y <= b[1] < y + size]
 
         rgb = np.zeros((1200, 1600, 3), dtype=np.uint8)
         with patch.object(faces, "_get_detector", return_value=None), \

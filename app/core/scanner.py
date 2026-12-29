@@ -206,6 +206,7 @@ def detect_and_analyze_faces(
     cancel_check: Optional[Callable[[], bool]] = None,
     workers: Optional[int] = None,
     min_confidence: Optional[float] = None,
+    with_prints: bool = False,
 ) -> dict[str, int]:
     """Face detection + expression analysis for the whole library, in parallel.
 
@@ -234,7 +235,7 @@ def detect_and_analyze_faces(
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_to_group = {
-            pool.submit(analyze_photo, group[0].filepath): group
+            pool.submit(analyze_photo, group[0].filepath, with_prints): group
             for group in groups
         }
         for future in as_completed(future_to_group):
@@ -268,6 +269,7 @@ def detect_and_analyze_faces(
                 p.head_pose_frontal = r["head_pose_frontal"]
                 p.face_sharpness = r.get("face_sharpness", 0.0)
                 p.faces = r.get("faces", ())
+                p.face_prints = r.get("face_prints", b"")
                 p.quality_score = rescore_with_faces(p)
 
             if r["face_count"] > 0:
@@ -287,6 +289,31 @@ def detect_and_analyze_faces(
                 progress_cb(done, total, group[0].filename)
 
     return stats
+
+
+def read_missing_prints(
+    photos: list[Photo],
+    known: dict[str, bytes],
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+) -> dict[str, bytes]:
+    """Describe the faces of photos scanned before the user asked for their family."""
+    groups = list(group_by_sha256([p for p in photos if p.faces and p.id not in known]).values())
+    result: dict[str, bytes] = {}
+    with ThreadPoolExecutor(max_workers=face_worker_count()) as pool:
+        future_to_group = {
+            pool.submit(faces.read_face_prints, group[0].filepath, group[0].faces): group
+            for group in groups
+        }
+        for done, future in enumerate(as_completed(future_to_group), start=1):
+            group = future_to_group[future]
+            try:
+                result.update((p.id, future.result()) for p in group)
+            except Exception as e:
+                log.warning("Describing faces failed for %s: %s", group[0].filepath, e)
+            if progress_cb:
+                progress_cb(done, len(groups))
+    faces.cleanup()
+    return result
 
 
 def detect_all_faces(

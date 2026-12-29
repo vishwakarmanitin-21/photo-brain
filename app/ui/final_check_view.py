@@ -4,7 +4,7 @@ This is the first screen after a scan. It opens on the photos the app is least s
 about, lets the user change any of them, and sorts the photos only when asked.
 Widgets only: deciding is app.core.auto_shortlist, moving files is the main window.
 """
-from typing import Iterable, Optional
+from typing import Iterable, Mapping, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -13,12 +13,14 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, explain, suggest
+from app.core.family import FamilyMatch
 from app.core.models import Cluster, Photo, Verdict
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
 from app.ui.dialogs import _format_bytes
 from app.ui.photo_grid import PhotoGrid
 from app.ui.photo_viewer import PhotoViewer
+from app.ui.wrap_layout import WrapLayout
 
 _AMOUNT_TEXT = {
     Amount.MORE: ("Keep more", "Sets aside only near-identical shots taken seconds apart"),
@@ -32,6 +34,8 @@ _TAB_TEXT = {
     KEEPING: ("Keeping", "The photos PhotoBrain would keep. Click Keep on a photo to set it aside instead."),
     ASIDE: ("Setting aside", "Repeats and weaker shots. They move to a separate folder; nothing is deleted."),
 }
+_ASIDE_FAMILY_HINT = ("Photos without your family, repeats and weaker shots. "
+                      "They move to a separate folder; nothing is deleted.")
 _TAB_EMPTY = {
     CHECK: "Nothing needs a look. Press “Sort my photos” when you are ready.",
     KEEPING: "No photos are being kept yet.",
@@ -51,6 +55,8 @@ class FinalCheckView(theme.ThemedWidget):
     open_kept_requested = Signal()
     review_state_changed = Signal()     # something to save
     amount_changed = Signal(str)
+    family_requested = Signal()         # let the user point out their family
+    only_family_requested = Signal(bool)    # keep only their photos, or everyone's
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -60,6 +66,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._by_id: dict[str, Photo] = {}
         self._by_amount: dict[Amount, dict[str, Suggestion]] = {}
         self._amount = Amount.BALANCED
+        self._family: Optional[Mapping[str, FamilyMatch]] = None    # None: everyone's photos
         self._tab = CHECK
         self._undo: list[dict[str, tuple[Verdict, bool]]] = []
         self._build_ui()
@@ -100,7 +107,33 @@ class FinalCheckView(theme.ThemedWidget):
             top.addWidget(button, 0, Qt.AlignTop)
         layout.addLayout(top)
 
-        amounts = QHBoxLayout()
+        choices = WrapLayout(8)
+        people = QWidget()
+        whose = QHBoxLayout(people)
+        whose.setContentsMargins(0, 0, 16, 0)
+        whose.setSpacing(8)
+        whose.addWidget(self.label(text="Whose photos:"))
+        self._everyone_btn = self.button("Everyone", theme.style_choice, "Keep good photos of anyone and anything")
+        self._everyone_btn.clicked.connect(lambda: self._choose_people(False))
+        self._family_btn = self.button("My family", theme.style_choice,
+                                       "Keep only photos your family is in, judged by how they look")
+        self._family_btn.clicked.connect(lambda: self._choose_people(True))
+        self._people_group = QButtonGroup(self)
+        self._change_family_btn = self.button("Choose who…", theme.style_link, "Point out who is in your family")
+        self._change_family_btn.clicked.connect(self.family_requested.emit)
+        for button in (self._everyone_btn, self._family_btn):
+            self._people_group.addButton(button)
+            whose.addWidget(button)
+        whose.addWidget(self._change_family_btn)
+        self._people_note = self.label(theme.SMALL_PT, soft=True)
+        whose.addWidget(self._people_note)
+        self._people_box = people
+        people.setVisible(False)
+        choices.addWidget(people)
+
+        how_many = QWidget()
+        amounts = QHBoxLayout(how_many)
+        amounts.setContentsMargins(0, 0, 0, 0)
         amounts.setSpacing(8)
         amounts.addWidget(self.label(text="How many to keep:"))
         self._amount_group = QButtonGroup(self)
@@ -111,8 +144,8 @@ class FinalCheckView(theme.ThemedWidget):
             self._amount_group.addButton(button)
             self._amount_buttons[amount] = button
             amounts.addWidget(button)
-        amounts.addStretch(1)
-        layout.addLayout(amounts)
+        choices.addWidget(how_many)
+        layout.addLayout(choices)
 
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
@@ -197,8 +230,10 @@ class FinalCheckView(theme.ThemedWidget):
         return page
 
     # ── data ──
-    def load(self, photos: Iterable[Photo], clusters: list[Cluster], amount: Amount, can_undo: bool) -> None:
-        """Show the app's decision for every photo not sorted yet."""
+    def load(self, photos: Iterable[Photo], clusters: list[Cluster], amount: Amount, can_undo: bool,
+             family: Optional[Mapping[str, FamilyMatch]] = None) -> None:
+        """Show the app's decision for every photo not sorted yet. With `family`, only
+        the photos in it are kept."""
         same_folder = bool(self._by_id)
         self._photos = list(photos)
         self._by_id = {p.id: p for p in self._photos}
@@ -206,10 +241,12 @@ class FinalCheckView(theme.ThemedWidget):
         sorted_already = {c.id for c in clusters if c.applied}
         self._pending = sorted((p for p in self._photos if p.cluster_id not in sorted_already),
                                key=lambda p: (p.exif_datetime or "9999", p.filepath))
-        self._by_amount = {a: suggest(self._photos, a) for a in Amount}
+        self._family = family
+        self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         self._amount = amount
         self._undo.clear()
         self._undo_sort_btn.setVisible(can_undo)
+        self._show_whose()
         if not same_folder:
             self._tab = CHECK
         self._grid.forget_pictures()
@@ -224,6 +261,34 @@ class FinalCheckView(theme.ThemedWidget):
             self._tab = KEEPING
         self._show_tab(self._tab)
         self._grid.setFocus()
+
+    def offer_family(self, possible: bool, nobody_recognised: bool = False) -> None:
+        """Whether this folder can be searched for the user's family, and whether that
+        was tried without finding anyone (then everybody's photos are kept)."""
+        self._people_box.setVisible(possible)
+        self._people_note.setText("Nobody from your family was recognised here." if nobody_recognised else "")
+        self._people_note.setVisible(nobody_recognised)
+
+    def set_family(self, family: Optional[Mapping[str, FamilyMatch]]) -> None:
+        """Keep only these photos (None: everyone's). What the user decided stays."""
+        self._family = family
+        self._people_note.setVisible(False)
+        self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
+        apply_suggestions(self._pending, self.suggestions())
+        self._show_whose()
+        self._show_tab(CHECK if self._in_tab(CHECK) else KEEPING)
+        self.review_state_changed.emit()
+
+    def only_family(self) -> bool:
+        return self._family is not None
+
+    def _choose_people(self, only_family: bool) -> None:
+        self._show_whose()      # the choice shows once it is made, not when it is asked for
+        if only_family != self.only_family():
+            self.only_family_requested.emit(only_family)
+
+    def _show_whose(self) -> None:
+        (self._family_btn if self.only_family() else self._everyone_btn).setChecked(True)
 
     def reset(self) -> None:
         """Forget the folder, so the next one starts at the first tab."""
@@ -290,7 +355,8 @@ class FinalCheckView(theme.ThemedWidget):
         """Fill the grid. Photos the user changes stay put until the next time."""
         self._tab = tab
         self._tab_buttons[tab].setChecked(True)
-        self._tab_hint.setText(_TAB_TEXT[tab][1])
+        self._tab_hint.setText(
+            _ASIDE_FAMILY_HINT if tab == ASIDE and self.only_family() else _TAB_TEXT[tab][1])
         photos = self._in_tab(tab)
         if tab == CHECK:
             photos = self._beside_kept(photos)

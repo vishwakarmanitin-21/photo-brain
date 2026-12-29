@@ -42,6 +42,7 @@ class AppSettings:
     K_ZOOM = "review/zoom"
     K_HIDE_SINGLETONS = "review/hide_singletons"
     K_AMOUNT = "final_check/amount"
+    K_ONLY_FAMILY = "final_check/only_family"
 
     def __init__(self, settings: QSettings | None = None):
         self._s = settings or QSettings()
@@ -85,6 +86,13 @@ class AppSettings:
 
     def save_amount(self, value: str) -> None:
         self._s.setValue(self.K_AMOUNT, value)
+
+    def only_family(self) -> bool:
+        """Whether only photos of the user's family are kept."""
+        return _to_bool(self._s.value(self.K_ONLY_FAMILY), False)
+
+    def save_only_family(self, value: bool) -> None:
+        self._s.setValue(self.K_ONLY_FAMILY, bool(value))
 
     # ── Review preferences ──
     def zoom(self, default: int) -> int:

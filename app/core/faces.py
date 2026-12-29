@@ -110,6 +110,8 @@ class FaceBox:
     height: float
     score: float
     close: bool     # seen in the whole-photo pass, i.e. it fills a big part of the frame
+    # Its right eye, left eye, nose tip and mouth (the person's own right and left).
+    points: tuple[tuple[float, float], ...] = ()
 
     @property
     def area(self) -> float:
@@ -126,6 +128,25 @@ def _bundled_model_path(filename: str):
         )
     path = os.path.join(base, "assets", "models", filename)
     return path if os.path.isfile(path) else None
+
+
+# The face-matching model is never fetched by the app: the terms of the photos it was
+# trained on are not settled for a public release, so it is not in the repo either.
+_MATCHER_FILE = "face_recognition_sface_2021dec.onnx"
+
+
+def _matcher_path():
+    path = _bundled_model_path(_MATCHER_FILE)
+    if path is None:
+        cached = os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()),
+                              "PhotoBrain", "models", _MATCHER_FILE)
+        path = cached if os.path.isfile(cached) else None
+    return path
+
+
+def can_match_faces() -> bool:
+    """Whether this PC has the model that tells people apart."""
+    return _matcher_path() is not None
 
 
 def _get_model_path(model_key: str) -> str:
@@ -218,16 +239,18 @@ def _merge_boxes(boxes: list[FaceBox]) -> list[FaceBox]:
 
 
 def _detect_region(detector, rgb, x: int, y: int, size: int) -> list[tuple]:
-    """Raw detections in one square of `rgb`, as (x, y, w, h, score) in its pixels."""
+    """Raw detections in one square of `rgb`, as (x, y, w, h, score, points) in its pixels."""
     import mediapipe as mp
 
     part = np.ascontiguousarray(rgb[y:y + size, x:x + size])
+    part_h, part_w = part.shape[:2]
     result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=part))
     found = []
     for det in result.detections or []:
         bb = det.bounding_box
+        points = tuple((p.x * part_w + x, p.y * part_h + y) for p in (det.keypoints or [])[:4])
         found.append((bb.origin_x + x, bb.origin_y + y, bb.width, bb.height,
-                      float(det.categories[0].score)))
+                      float(det.categories[0].score), points))
     return found
 
 
@@ -261,7 +284,7 @@ def _second_look(detector, rgb, box: FaceBox) -> float:
             return 0.0
         crop = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
         score = 0.0
-        for x, y, w, h, found in _detect_region(detector, crop, 0, 0, size):
+        for x, y, w, h, found, _ in _detect_region(detector, crop, 0, 0, size):
             off_centre = max(abs(x + w / 2 - size / 2), abs(y + h / 2 - size / 2)) / size
             if off_centre < 0.12 and 0.6 < w * zoom / size < 1.6:
                 score = max(score, found)
@@ -289,8 +312,9 @@ def find_faces(rgb) -> list[FaceBox]:
     long_side = max(work_h, work_w)
 
     def hits(x: int, y: int, size: int, bar: float) -> list[FaceBox]:
-        return [FaceBox(bx / scale, by / scale, bw / scale, bh / scale, score, False)
-                for bx, by, bw, bh, score in _detect_region(detector, work, x, y, size)
+        return [FaceBox(bx / scale, by / scale, bw / scale, bh / scale, score, False,
+                        tuple((px / scale, py / scale) for px, py in points))
+                for bx, by, bw, bh, score, points in _detect_region(detector, work, x, y, size)
                 if score >= bar and bw > 0 and bh > 0]
 
     required = _required_score()
@@ -589,19 +613,110 @@ def _combine_readings(readings: list) -> tuple[float, float, float, float]:
         [matrix for _, matrix in read if matrix is not None])
 
 
-def _describe_faces(boxes: list[FaceBox], shape, sharpness: dict, readings: dict) -> tuple[Face, ...]:
-    """The record kept of each face. Only main faces have a sharpness and a reading."""
+def _describe_faces(boxes: list[FaceBox], shape, main: list[FaceBox],
+                    sharpness: list[float], readings: list) -> tuple[Face, ...]:
+    """The record kept of each face, passers-by included: one may be the user's family."""
     h, w = shape[:2]
     faces = []
-    for box in boxes:
+    for box, sharp, reading in zip(boxes, sharpness, readings):
         eyes = smile = frontal = None
-        if readings.get(box) is not None:
-            eyes, smile, _, frontal = _combine_readings([readings[box]])
+        if reading is not None:
+            eyes, smile, _, frontal = _combine_readings([reading])
         faces.append(Face(
             round(box.x / w, 4), round(box.y / h, 4), round(box.width / w, 4), round(box.height / h, 4),
-            main=box in sharpness, sharpness=round(sharpness.get(box, 0.0), 1),
+            main=box in main, sharpness=round(sharp, 1),
             eyes_open=eyes, smile=smile, frontal=frontal))
     return tuple(faces)
+
+
+# Where the right eye, left eye, nose tip and mouth must be for the matching model,
+# in its 112-pixel picture (the mouth is the middle of its two mouth corners).
+_MATCH_SIZE = 112
+_MATCH_POINTS = np.array(
+    [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [56.1397, 92.2848]])
+
+
+def _get_matcher():
+    """Get or create this thread's face-matching model."""
+    matcher = getattr(_thread_local, "matcher", None)
+    if matcher is None:
+        with open(_matcher_path(), "rb") as f:     # by content: OpenCV can't open every path
+            model = np.frombuffer(f.read(), np.uint8)
+        matcher = cv2.FaceRecognizerSF.create("onnx", model, np.zeros(0, np.uint8))
+        _thread_local.matcher = matcher
+    return matcher
+
+
+def _centred_points(detector, rgb, box: FaceBox):
+    """Eye, nose and mouth positions read from a crop centred on the face, or None.
+
+    They are steadier than those from an arbitrary tile: with them 96% of the pairs
+    of one person scored clear of all strangers, with the tile's own points 89%.
+    """
+    crop = _square_around(rgb, box, 2.0, cv2.BORDER_CONSTANT)
+    if crop is None:
+        return None
+    size, side = _SECOND_LOOK_SIZE, crop.shape[0]
+    small = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
+    central = [hit for hit in _detect_region(detector, small, 0, 0, size)
+               if len(hit[5]) == 4 and max(abs(hit[0] + hit[2] / 2 - size / 2),
+                                           abs(hit[1] + hit[3] / 2 - size / 2)) < 0.15 * size]
+    if not central:
+        return None
+    left = int(box.x + box.width / 2 - max(box.width, box.height))
+    top = int(box.y + box.height / 2 - max(box.width, box.height))
+    points = max(central, key=lambda hit: hit[4])[5]
+    return np.array(points) * side / size + (left, top)
+
+
+def _upright_face(bgr, points):
+    """The face turned, scaled and cut out the way the matching model expects."""
+    centre = points.mean(axis=0)
+    reach = max(np.ptp(points[:, 0]), np.ptp(points[:, 1]), 4.0) * 2.5
+    left, top = np.maximum(0, centre - reach).astype(int)
+    part = bgr[top:int(centre[1] + reach), left:int(centre[0] + reach)]
+    if part.size == 0:
+        return None
+    # Shrink a big face by averaging first: warping alone would skip most of its pixels.
+    scale = min(1.0, 300 / max(part.shape[:2]))
+    if scale < 1.0:
+        part = cv2.resize(part, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    points = (points - (left, top)) * scale
+
+    # Least-squares turn, scale and shift onto the expected positions.
+    rows, wanted = [], []
+    for (x, y), (u, v) in zip(points, _MATCH_POINTS):
+        rows += [[x, -y, 1, 0], [y, x, 0, 1]]
+        wanted += [u, v]
+    a, b, dx, dy = np.linalg.lstsq(np.array(rows), np.array(wanted), rcond=None)[0]
+    return cv2.warpAffine(part, np.array([[a, -b, dx], [b, a, dy]]), (_MATCH_SIZE, _MATCH_SIZE))
+
+
+def make_face_prints(bgr, rgb, boxes: list[FaceBox]) -> np.ndarray:
+    """One print of 128 numbers per face; all zeros for a face that can't be described.
+
+    Prints of the same person are alike (see app/core/people.py). They identify
+    people, so they are stored on this PC only and never logged or exported.
+    """
+    detector, matcher = _get_detector(), _get_matcher()
+    prints = np.zeros((len(boxes), 128), dtype=np.float32)
+    for i, box in enumerate(boxes):
+        points = _centred_points(detector, rgb, box)
+        face = _upright_face(bgr, points) if points is not None else None
+        if face is not None:
+            vector = matcher.feature(face).reshape(-1)
+            prints[i] = vector / max(float(np.linalg.norm(vector)), 1e-9)
+    return prints
+
+
+def read_face_prints(filepath: str, faces: tuple[Face, ...]) -> bytes:
+    """The prints of faces found in an earlier scan, as stored in the session."""
+    img = read_image(filepath)
+    if img is None or not faces:
+        return b""
+    h, w = img.shape[:2]
+    boxes = [FaceBox(f.x * w, f.y * h, f.width * w, f.height * h, 1.0, False) for f in faces]
+    return make_face_prints(img, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), boxes).tobytes()
 
 
 def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, float, float, float]:
@@ -637,8 +752,11 @@ def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, flo
         return 0.0, 0.0, 0.0, 0.0
 
 
-def analyze_photo(filepath: str) -> dict:
+def analyze_photo(filepath: str, with_prints: bool = False) -> dict:
     """Detect faces and (if any) analyze expressions for one photo.
+
+    `with_prints` also describes each face for telling people apart; only asked for
+    once the user has told the app who their family is.
 
     The unit of work for the parallel face phase — self-contained and
     thread-safe (each thread uses its own detector/landmarker), so it can
@@ -659,6 +777,7 @@ def analyze_photo(filepath: str) -> dict:
         "head_pose_frontal": 0.0,
         "face_sharpness": 0.0,
         "faces": (),
+        "face_prints": b"",
     }
     img = read_image(filepath)
     if img is None or img.shape[0] == 0 or img.shape[1] == 0:
@@ -677,10 +796,11 @@ def analyze_photo(filepath: str) -> dict:
     result["subject_isolation"] = isolation
     if face_count > 0:
         main = _primary_faces(boxes)
-        readings = []
+        readings = [None] * len(boxes)
         try:
-            readings = _read_features(rgb, main)
-            eyes, smile, natural, frontal = _combine_readings(readings)
+            readings = _read_features(rgb, boxes)
+            eyes, smile, natural, frontal = _combine_readings(
+                [reading for box, reading in zip(boxes, readings) if box in main])
             result["eyes_open"] = eyes
             result["smile"] = smile
             result["expression_naturalness"] = natural
@@ -688,10 +808,15 @@ def analyze_photo(filepath: str) -> dict:
         except Exception as e:
             log.warning("Expression analysis failed for %s: %s", filepath, e)
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        sharpness = [one_face_sharpness(gray, box) for box in main]
-        result["face_sharpness"] = average_face_sharpness(main, sharpness)
-        result["faces"] = _describe_faces(
-            boxes, rgb.shape, dict(zip(main, sharpness)), dict(zip(main, readings)))
+        sharpness = [one_face_sharpness(gray, box) for box in boxes]
+        result["face_sharpness"] = average_face_sharpness(
+            main, [sharp for box, sharp in zip(boxes, sharpness) if box in main])
+        result["faces"] = _describe_faces(boxes, rgb.shape, main, sharpness, readings)
+        if with_prints:
+            try:
+                result["face_prints"] = make_face_prints(img, rgb, boxes).tobytes()
+            except Exception as e:
+                log.warning("Describing faces failed for %s: %s", filepath, e)
     return result
 
 
@@ -709,3 +834,4 @@ def cleanup():
     # their thread ends. Instances are already closed above.
     _thread_local.detector = None
     _thread_local.landmarker = None
+    _thread_local.matcher = None

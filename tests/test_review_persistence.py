@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from tests import private_profile  # noqa: F401  (never the user's real family)
 from app.core.models import Cluster, Photo, Verdict
 from app.core.session_store import SessionStore
 from app.ui.main_window import MainWindow

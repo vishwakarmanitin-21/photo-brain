@@ -72,6 +72,9 @@ class Photo:
     head_pose_frontal: float = 0.0
     face_sharpness: float = 0.0     # focus on the main faces; 0 = not measured
     faces: tuple[Face, ...] = ()    # each face on its own, most certain first
+    # 128 numbers per face, only on its way from the scan to the database: they
+    # identify people, so they are not loaded with the photo and never printed.
+    face_prints: bytes = field(default=b"", repr=False, compare=False)
     exif_datetime: Optional[str] = None
     event_id: Optional[str] = None
 

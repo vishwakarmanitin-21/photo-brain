@@ -23,3 +23,7 @@ venv/
 # OS
 Thumbs.db
 .DS_Store
+
+# Face-matching model: kept on this PC only until its training-data terms are settled
+# for a public release (FEAT-08).
+assets/models/face_recognition_sface_2021dec.onnx
