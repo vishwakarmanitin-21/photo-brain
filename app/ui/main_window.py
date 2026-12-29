@@ -635,7 +635,7 @@ class MainWindow(QMainWindow):
             msg = f"Sent {processed} photo(s) to the Recycle Bin."
             if errors:
                 msg += f"\n{errors} could not be deleted (see log)."
-            msg += "\n\nYour Keep/Archive decisions are still pending."
+            msg += "\n\nYour other decisions are still pending."
             QMessageBox.information(self, "Deletions Applied", msg)
 
             self._load_review(preserve_place=True)
@@ -648,7 +648,7 @@ class MainWindow(QMainWindow):
         if del_bytes:
             text += (f"\n\nFrees ~{_format_bytes(del_bytes)} once you empty the "
                      "Recycle Bin.")
-        text += ("\n\nThis is an interim step — your Keep/Archive decisions "
+        text += ("\n\nThis is an interim step — your other decisions "
                  "stay pending. Recycle Bin deletions can't be undone from "
                  "PhotoBrain.")
         if last_copy:
@@ -787,14 +787,12 @@ class MainWindow(QMainWindow):
         # else whatever is selected on the home screen.
         folder = self.source_folder or self.setup_view.selected_folder()
         dialog = SettingsDialog(
-            self._phash_threshold, self._keep_per_cluster,
-            self._event_gap_hours, self._face_detection_enabled,
+            self._phash_threshold, self._event_gap_hours, self._face_detection_enabled,
             self, source_folder=folder,
             face_min_confidence=self._face_min_confidence,
         )
         if dialog.exec() == QDialog.Accepted:
             self._phash_threshold = dialog.threshold()
-            self._keep_per_cluster = dialog.keep_count()
             self._event_gap_hours = dialog.event_gap_hours()
             self._face_detection_enabled = dialog.face_detection_enabled()
             self._face_min_confidence = dialog.face_min_confidence()

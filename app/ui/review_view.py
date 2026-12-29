@@ -29,7 +29,7 @@ from app.ui.image_loading import load_bounded_pixmap  # shared, upright, any for
 # to populate the discoverable help dialog, so the two never drift.
 REVIEW_SHORTCUTS = [
     ("K", "Keep the selected photo"),
-    ("A", "Archive the selected photo"),
+    ("A", "Set the selected photo aside"),
     ("D / Del", "Delete the selected photo (to Recycle Bin)"),
     ("R", "Reset the selected photo to undecided"),
     ("C", "Compare side by side: the selected photos, or this group (up to 8)"),
@@ -172,7 +172,7 @@ VERDICT_BADGE_LETTER = {
 # Prominent verdict chip text — the at-a-glance decision label on each card.
 VERDICT_PILL_TEXT = {
     Verdict.KEEP: "✓ KEEP",
-    Verdict.ARCHIVE: "ARCHIVE",
+    Verdict.ARCHIVE: "SET ASIDE",
     Verdict.DELETE: "✕ DELETE",
     Verdict.REVIEW: "? UNDECIDED",
 }
@@ -595,14 +595,14 @@ class ThumbnailWidget(QFrame):
         self._keep_btn.clicked.connect(lambda: self._on_verdict_btn(Verdict.KEEP))
         btn_row.addWidget(self._keep_btn)
 
-        self._archive_btn = QPushButton("Archive")
+        self._archive_btn = QPushButton("Set aside")
         self._archive_btn.setFixedHeight(22)
         self._archive_btn.setStyleSheet(
             f"QPushButton {{ font-size: 9px; padding: 1px 6px; "
             f"background-color: {COLOR_ARCHIVE}; color: white; border-radius: 3px; }}"
             f"QPushButton:hover {{ background-color: #F57C00; }}"
         )
-        self._archive_btn.setToolTip("Archive (shortcut: A)")
+        self._archive_btn.setToolTip("Set aside (shortcut: A)")
         self._archive_btn.clicked.connect(lambda: self._on_verdict_btn(Verdict.ARCHIVE))
         btn_row.addWidget(self._archive_btn)
 
@@ -880,7 +880,7 @@ class ReviewView(QWidget):
         # Export decisions + open the apply log (FEAT-05).
         self._export_btn = QPushButton("Export CSV")
         self._export_btn.setToolTip(
-            "Save the full decision list (keep/archive/delete) as a CSV before "
+            "Save the full decision list (keep, set aside, delete) as a CSV before "
             "applying.")
         self._export_btn.clicked.connect(self._export_decisions)
         toolbar.addWidget(self._export_btn)
@@ -942,7 +942,7 @@ class ReviewView(QWidget):
         self._delete_now_btn = QPushButton("Delete Marked")
         self._delete_now_btn.setToolTip(
             "Send just the photos marked for deletion to the Recycle Bin now — "
-            "an interim step. Your Keep/Archive decisions stay pending.")
+            "an interim step. Your other decisions stay pending.")
         self._delete_now_btn.setStyleSheet(
             "QPushButton { background-color: #F44336; color: white; "
             "font-size: 13px; font-weight: bold; padding: 6px 16px; "
@@ -1159,7 +1159,7 @@ class ReviewView(QWidget):
         self._btn_keep_sel.clicked.connect(self._mark_keep)
         sel_bar.addWidget(self._btn_keep_sel)
 
-        self._btn_archive_sel = QPushButton("Archive Selected")
+        self._btn_archive_sel = QPushButton("Set Selected Aside")
         self._btn_archive_sel.setStyleSheet(
             f"QPushButton {{ background-color: {COLOR_ARCHIVE}; color: white; "
             f"padding: 3px 12px; border-radius: 3px; font-weight: bold; }}")
@@ -1193,7 +1193,7 @@ class ReviewView(QWidget):
         self._btn_keep_all.clicked.connect(self._keep_all)
         actions.addWidget(self._btn_keep_all)
 
-        self._btn_archive_all = QPushButton("Archive All")
+        self._btn_archive_all = QPushButton("Set All Aside")
         self._btn_archive_all.setStyleSheet(
             f"QPushButton {{ background-color: {COLOR_ARCHIVE}; color: white; "
             f"padding: 4px 12px; border-radius: 3px; font-weight: bold; }}"
@@ -1216,7 +1216,7 @@ class ReviewView(QWidget):
         self._btn_resolve_dups = QPushButton("Resolve Exact Dups")
         self._btn_resolve_dups.setToolTip(
             "Across the whole batch: keep the best copy of every exact "
-            "(byte-identical) duplicate group and archive the rest.")
+            "(byte-identical) duplicate group and set the rest aside.")
         self._btn_resolve_dups.clicked.connect(self._resolve_exact_duplicates)
         actions.addWidget(self._btn_resolve_dups)
 
@@ -1293,7 +1293,7 @@ class ReviewView(QWidget):
 
         status_row.addWidget(QLabel("|"))
 
-        self._archive_label = QLabel("0 ARCHIVE")
+        self._archive_label = QLabel("0 SET ASIDE")
         self._archive_label.setStyleSheet(f"color: {COLOR_ARCHIVE}; font-weight: bold;")
         status_row.addWidget(self._archive_label)
 
@@ -2140,23 +2140,23 @@ class ReviewView(QWidget):
             b.setEnabled(not glob)
         if glob:
             self._btn_keep_all.setText("Keep All Shown")
-            self._btn_archive_all.setText("Archive All Shown")
+            self._btn_archive_all.setText("Set All Shown Aside")
             self._btn_delete_all.setText("Delete All Shown")
             self._btn_keep_all.setToolTip(
                 "Mark every photo matching the current filters as KEEP")
             self._btn_archive_all.setToolTip(
-                "Move every photo matching the current filters to archive "
+                "Move every photo matching the current filters to the set-aside folder "
                 "(reversible)")
             self._btn_delete_all.setToolTip(
                 "Send every photo matching the current filters to the "
                 "Recycle Bin")
         else:
             self._btn_keep_all.setText("Keep All")
-            self._btn_archive_all.setText("Archive All")
+            self._btn_archive_all.setText("Set All Aside")
             self._btn_delete_all.setText("Delete All")
             self._btn_keep_all.setToolTip("Mark all photos in this cluster as KEEP")
             self._btn_archive_all.setToolTip(
-                "Move all photos in this cluster to archive (safe, reversible)")
+                "Move all photos in this group to the set-aside folder (safe, reversible)")
             self._btn_delete_all.setToolTip(
                 "Permanently delete all photos in this cluster (Recycle Bin)")
 
@@ -2381,7 +2381,7 @@ class ReviewView(QWidget):
         view (the fast reversible purge / shortlist, O2/O3)."""
         photos = self._target_photos_for_bulk()
         action = {
-            Verdict.KEEP: "Keep", Verdict.ARCHIVE: "Archive",
+            Verdict.KEEP: "Keep", Verdict.ARCHIVE: "Set aside",
             Verdict.DELETE: "Delete", Verdict.REVIEW: "Flag",
         }.get(verdict, "Update")
         if not self._confirm_bulk(action, verdict, len(photos)):
@@ -2423,7 +2423,7 @@ class ReviewView(QWidget):
             tail = ("\n\nThey go to the Recycle Bin — recoverable from "
                     "Windows, but the app won't undo it.")
         elif verdict == Verdict.ARCHIVE:
-            tail = "\n\nThey move to an archive folder on Apply (reversible)."
+            tail = "\n\nThey move to a separate folder when you sort (reversible)."
         else:
             tail = ""
         box = QMessageBox(self)
@@ -2508,8 +2508,8 @@ class ReviewView(QWidget):
         box.setWindowTitle("Resolve exact duplicates?")
         box.setText(
             f"Keep the best copy of {groups} exact-duplicate group(s) and "
-            f"archive the other {archived} copy(ies)?\n\n"
-            "Archived copies move to the duplicates archive folder on Apply "
+            f"set the other {archived} aside?\n\n"
+            "Those copies move to the folder for duplicates when you sort "
             "(reversible). Nothing moves until you click Apply Changes.")
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.setDefaultButton(QMessageBox.Yes)
@@ -2636,7 +2636,7 @@ class ReviewView(QWidget):
                 else:
                     review += 1
         self._keep_label.setText(f"{keep} KEEP")
-        self._archive_label.setText(f"{archive} ARCHIVE")
+        self._archive_label.setText(f"{archive} SET ASIDE")
         self._delete_label.setText(f"{delete} DELETE")
         self._review_label.setText(f"{review} REVIEW")
         # Live count of captured, actionable decisions on the Apply button, so

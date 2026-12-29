@@ -69,7 +69,6 @@ class SettingsDialog(QDialog):
     def __init__(
         self,
         threshold: int = 11,
-        keep_count: int = 2,
         event_gap_hours: float = 4.0,
         face_detection_enabled: bool = True,
         parent=None,
@@ -84,7 +83,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
 
         # Clustering group
-        group = QGroupBox("Grouping")
+        group = QGroupBox("Similar photos")
         group_layout = QVBoxLayout()
 
         # Plain-language preset picker (UX-14).
@@ -94,18 +93,13 @@ class SettingsDialog(QDialog):
             self._preset_combo.addItem(label_text)
         self._preset_combo.addItem("Custom")  # last item = advanced value
         self._preset_combo.setToolTip(
-            "How aggressively PhotoBrain groups similar photos together")
-        preset_form.addRow("How to group photos:", self._preset_combo)
+            "How alike photos must be to appear as one group in the detailed review")
+        preset_form.addRow("Group in detailed review:", self._preset_combo)
 
-        self._keep_spin = QSpinBox()
-        self._keep_spin.setRange(1, 10)
-        self._keep_spin.setValue(keep_count)
-        self._keep_spin.setToolTip("Number of best photos to suggest keeping per cluster")
-        preset_form.addRow("Keep per group:", self._keep_spin)
         group_layout.addLayout(preset_form)
 
         # Advanced: the raw pHash threshold, hidden by default.
-        self._advanced_check = QCheckBox("Advanced: set the exact match threshold")
+        self._advanced_check = QCheckBox("Set the exact limit")
         self._advanced_check.setStyleSheet("font-size: 11px; color: #555;")
         group_layout.addWidget(self._advanced_check)
 
@@ -115,10 +109,9 @@ class SettingsDialog(QDialog):
         self._threshold_spin = QSpinBox()
         self._threshold_spin.setRange(1, 30)
         self._threshold_spin.setValue(threshold)
-        self._threshold_spin.setToolTip("Lower = stricter matching (fewer false positives)")
-        adv_form.addRow("pHash threshold:", self._threshold_spin)
-        adv_hint = QLabel("Lower = stricter (only near-identical). "
-                          "Higher = broader grouping. Range: 1-30")
+        self._threshold_spin.setToolTip("Lower: photos must be more alike")
+        adv_form.addRow("Largest difference:", self._threshold_spin)
+        adv_hint = QLabel("From 1 (nearly identical) to 30 (loosely alike).")
         adv_hint.setStyleSheet("font-size: 10px; color: #888;")
         adv_form.addRow("", adv_hint)
         self._advanced_box.setVisible(False)
@@ -133,7 +126,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(group)
 
         # Events group
-        event_group = QGroupBox("Event Grouping")
+        event_group = QGroupBox("Events")
         event_form = QFormLayout()
 
         self._event_gap_spin = QDoubleSpinBox()
@@ -145,10 +138,9 @@ class SettingsDialog(QDialog):
         self._event_gap_spin.setToolTip(
             "Photos separated by more than this gap start a new event"
         )
-        event_form.addRow("Event gap:", self._event_gap_spin)
+        event_form.addRow("New event after:", self._event_gap_spin)
 
-        event_hint = QLabel("Smaller gaps create more events.\n"
-                            "Larger gaps merge nearby shooting sessions.")
+        event_hint = QLabel("Without a photo for this long, the next one starts a new event.")
         event_hint.setStyleSheet("font-size: 10px; color: #888;")
         event_form.addRow("", event_hint)
 
@@ -156,13 +148,13 @@ class SettingsDialog(QDialog):
         layout.addWidget(event_group)
 
         # Detection group
-        detect_group = QGroupBox("Detection")
+        detect_group = QGroupBox("Faces")
         detect_form = QFormLayout()
 
-        self._face_checkbox = QCheckBox("Enable face detection")
+        self._face_checkbox = QCheckBox("Look for faces")
         self._face_checkbox.setChecked(face_detection_enabled)
         self._face_checkbox.setToolTip(
-            "Detect faces in photos to boost quality scores and enable face filters"
+            "Judge focus, open eyes and smiles on the people in each photo. Off is faster."
         )
         detect_form.addRow(self._face_checkbox)
 
@@ -175,7 +167,7 @@ class SettingsDialog(QDialog):
             "How sure the app must be that something is a face before it counts. "
             "Higher = fewer false faces (e.g. patterns mistaken for faces); "
             "lower = catches more faint or distant faces.")
-        detect_form.addRow("Face confidence:", self._face_conf_spin)
+        detect_form.addRow("How sure before it counts:", self._face_conf_spin)
         self._face_conf_spin.setEnabled(face_detection_enabled)
         self._face_checkbox.toggled.connect(self._face_conf_spin.setEnabled)
 
@@ -188,7 +180,7 @@ class SettingsDialog(QDialog):
         self._cache_label = QLabel()
         self._cache_label.setStyleSheet("font-size: 11px; color: #666;")
         storage_layout.addWidget(self._cache_label)
-        self._clear_cache_btn = QPushButton("Clear Cache")
+        self._clear_cache_btn = QPushButton("Clear small previews")
         self._clear_cache_btn.setToolTip(
             "Delete cached thumbnails and previews for this folder. They "
             "rebuild automatically the next time you view photos. Your "
@@ -200,11 +192,6 @@ class SettingsDialog(QDialog):
         layout.addWidget(storage_group)
         self._refresh_cache_label()
 
-        # Mode info
-        mode_label = QLabel("Mode: Assisted (review all suggestions before apply)")
-        mode_label.setStyleSheet("font-size: 11px; color: #666; margin-top: 8px;")
-        layout.addWidget(mode_label)
-
         # Buttons
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -213,12 +200,12 @@ class SettingsDialog(QDialog):
 
     def _refresh_cache_label(self):
         if not self._source_folder:
-            self._cache_label.setText("Cache: scan a folder first")
+            self._cache_label.setText("No folder scanned yet")
             self._clear_cache_btn.setEnabled(False)
             return
         from app.core.thumbnails import image_cache_bytes
         size = image_cache_bytes(self._source_folder)
-        self._cache_label.setText(f"Thumbnail cache: {_format_bytes(size)}")
+        self._cache_label.setText(f"Small previews: {_format_bytes(size)}")
         self._clear_cache_btn.setEnabled(size > 0)
 
     def _on_clear_cache(self):
@@ -226,9 +213,9 @@ class SettingsDialog(QDialog):
         freed = clear_image_caches(self._source_folder)
         self._refresh_cache_label()
         QMessageBox.information(
-            self, "Cache Cleared",
-            f"Freed {_format_bytes(freed)} of thumbnail cache.\n\n"
-            "Thumbnails rebuild automatically the next time you view photos. "
+            self, "Previews cleared",
+            f"Freed {_format_bytes(freed)}.\n\n"
+            "Previews rebuild automatically the next time you view photos. "
             "Your photos and review progress were not affected.",
         )
 
@@ -249,9 +236,6 @@ class SettingsDialog(QDialog):
 
     def threshold(self) -> int:
         return self._threshold_spin.value()
-
-    def keep_count(self) -> int:
-        return self._keep_spin.value()
 
     def event_gap_hours(self) -> float:
         return self._event_gap_spin.value()

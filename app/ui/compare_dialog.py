@@ -9,6 +9,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 
 from app.core.models import Photo, Verdict
+from app.ui import theme
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import ZoomPanView
 
@@ -117,7 +118,7 @@ class _PhotoPanel(QFrame):
 
         btn_row = QHBoxLayout()
         for label, verdict in [("Keep", Verdict.KEEP),
-                               ("Archive", Verdict.ARCHIVE),
+                               ("Set aside", Verdict.ARCHIVE),
                                ("Delete", Verdict.DELETE)]:
             btn = QPushButton(label)
             btn.setStyleSheet(
@@ -155,7 +156,7 @@ class _PhotoPanel(QFrame):
 
     def _refresh(self):
         color = _VERDICT_COLOR[self.photo.verdict]
-        self._verdict_label.setText(self.photo.verdict.value)
+        self._verdict_label.setText(theme.VERDICT_LABEL[self.photo.verdict])
         self._verdict_label.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {color};")
         self.setStyleSheet(

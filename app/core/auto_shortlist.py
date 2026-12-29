@@ -28,17 +28,21 @@ class Amount(Enum):
 @dataclass(frozen=True)
 class _Rules:
     window_seconds: float       # shots this close in time can be one moment ...
-    alike: int                  # ... if their fingerprints differ by at most this (64 = any)
+    alike: int                  # ... if their fingerprints differ by at most this (64 = any),
+    alike_later: int            # or by at most this when more than _BURST_SECONDS apart
     drop_faulty: bool           # set aside a shot with a fault even if it is the only one
     drop_below: float           # set aside this share of each event, weakest first
 
 
 # Fingerprints of unrelated wedding photos differ by 32 on average and by 26 or less
-# in one pair in ten; shots within 5 seconds of each other by 18.
+# in one pair in ten; shots within 5 seconds of each other by 18. With one limit of 22,
+# 4 of 55 photos set aside for a "better shot" showed another scene, 3 of them differing
+# by 20 or more and over 10 seconds apart. Keeping a repeat costs less than losing a scene.
+_BURST_SECONDS = 10
 _RULES = {
-    Amount.MORE: _Rules(window_seconds=10, alike=16, drop_faulty=False, drop_below=0.0),
-    Amount.BALANCED: _Rules(window_seconds=60, alike=22, drop_faulty=True, drop_below=0.0),
-    Amount.BEST: _Rules(window_seconds=120, alike=64, drop_faulty=True, drop_below=0.5),
+    Amount.MORE: _Rules(window_seconds=10, alike=16, alike_later=16, drop_faulty=False, drop_below=0.0),
+    Amount.BALANCED: _Rules(window_seconds=60, alike=22, alike_later=16, drop_faulty=True, drop_below=0.0),
+    Amount.BEST: _Rules(window_seconds=120, alike=64, alike_later=64, drop_faulty=True, drop_below=0.5),
 }
 
 # On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
@@ -105,15 +109,16 @@ class _Moments:
             (abs(taken - other_taken), other.filepath, other)
             for s in (slot - 1, slot, slot + 1)
             for other_taken, other in self._by_slot.get(s, ())
-            if abs(taken - other_taken) <= self._rules.window_seconds and self._alike(photo, other)
+            if abs(taken - other_taken) <= self._rules.window_seconds
+            and self._alike(photo, other, abs(taken - other_taken))
         ]
         return min(near, key=lambda n: n[:2])[2] if near else None
 
-    def _alike(self, a: Photo, b: Photo) -> bool:
-        if self._rules.alike >= 64:
+    def _alike(self, a: Photo, b: Photo, seconds_apart: float) -> bool:
+        limit = self._rules.alike if seconds_apart <= _BURST_SECONDS else self._rules.alike_later
+        if limit >= 64:
             return True
-        return bool(a.phash and b.phash
-                    and hamming_distance(a.phash, b.phash) <= self._rules.alike)
+        return bool(a.phash and b.phash and hamming_distance(a.phash, b.phash) <= limit)
 
 
 def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED) -> dict[str, Suggestion]:

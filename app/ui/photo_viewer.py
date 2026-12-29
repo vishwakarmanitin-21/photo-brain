@@ -17,6 +17,7 @@ from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
 from app.core.models import Photo, Verdict
+from app.ui import theme
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import WHEEL_STEP, ZoomPanView
 
@@ -31,7 +32,7 @@ _KEY_VERDICT = {
 SCREEN_CACHE = 7   # screen-sized decodes kept (current + neighbours)
 PREFETCH = (1, -1, 2)
 
-VIEWER_HELP = ("←/→ previous/next  ·  K keep · A archive · D delete · R undecided  ·  Ctrl+Z undo  ·  "
+VIEWER_HELP = ("←/→ previous/next  ·  K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  "
                "Space or double-click: fit ↔ 100%  ·  wheel or +/−: zoom  ·  drag: pan  ·  "
                "O: open in Windows  ·  Esc: back to the grid")
 
@@ -161,7 +162,7 @@ class PhotoViewer(QDialog):
         self._title.setText(f"{self._index + 1} of {len(self._photos)}   ·   {photo.filename}"
                             f"   ·   Quality {quality}/100")
         color = _VERDICT_COLOR[photo.verdict]
-        self._verdict.setText(photo.verdict.value)
+        self._verdict.setText(theme.VERDICT_LABEL[photo.verdict])
         self._verdict.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {color};")
         self._update_zoom_label()
 

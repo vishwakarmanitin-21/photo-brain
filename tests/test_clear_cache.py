@@ -59,7 +59,7 @@ class SettingsDialogCacheTests(unittest.TestCase):
         dlg = SettingsDialog(source_folder="")
         self.addCleanup(dlg.deleteLater)
         self.assertFalse(dlg._clear_cache_btn.isEnabled())
-        self.assertIn("scan a folder first", dlg._cache_label.text())
+        self.assertIn("No folder scanned yet", dlg._cache_label.text())
 
     def test_button_clears_and_updates_label(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -67,7 +67,7 @@ class SettingsDialogCacheTests(unittest.TestCase):
             dlg = SettingsDialog(source_folder=folder)
             self.addCleanup(dlg.deleteLater)
             self.assertTrue(dlg._clear_cache_btn.isEnabled())
-            self.assertIn("Thumbnail cache:", dlg._cache_label.text())
+            self.assertIn("Small previews:", dlg._cache_label.text())
 
             from unittest.mock import patch
             with patch("app.ui.dialogs.QMessageBox.information"):

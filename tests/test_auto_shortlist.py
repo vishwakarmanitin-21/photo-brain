@@ -33,6 +33,11 @@ class MomentTests(unittest.TestCase):
     def test_different_looking_shots_are_both_kept(self):
         self.assertEqual({"cake", "mum"}, _kept([_photo("cake", 0), _photo("mum", 5, look=LOOK_B)]))
 
+    def test_loosely_alike_shots_are_one_moment_only_in_a_burst(self):
+        loose = "ff00ff00ff0f00ff"      # 20 of 64 apart from LOOK_A
+        self.assertEqual({"a"}, _kept([_photo("a", 0, 0.8), _photo("b", 5, look=loose)]))
+        self.assertEqual({"a", "b"}, _kept([_photo("a", 0, 0.8), _photo("b", 25, look=loose)]))
+
     def test_same_look_much_later_is_a_new_moment(self):
         self.assertEqual({"a", "b"}, _kept([_photo("a", 0), _photo("b", 600)]))
 
