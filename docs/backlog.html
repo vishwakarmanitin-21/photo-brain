@@ -694,7 +694,7 @@
       <ol>
     <li><b>RANK-01</b> labelled set + scorecard (Nitin ~45 min to pick; the rest is code) — every later step is measured against it</li>
     <li><b>UX-16</b> sideways thumbnails + <b>RANK-07</b> rotation-aware fingerprints (one small change, same root cause)</li>
-    <li><b>RANK-02</b> face finder that sees small faces; <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
+    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
     <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness</li>
     <li><b>RANK-08</b> expression weights decided by data; <b>ADOPT-09</b> README claims corrected</li>
     <li><b>RANK-10</b> show why each pick was made</li>
@@ -934,7 +934,7 @@
   <ol>
     <li><b>RANK-01</b> labelled set + scorecard (Nitin ~45 min to pick; the rest is code) — every later step is measured against it</li>
     <li><b>UX-16</b> sideways thumbnails + <b>RANK-07</b> rotation-aware fingerprints (one small change, same root cause)</li>
-    <li><b>RANK-02</b> face finder that sees small faces; <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
+    <li><b>RANK-02</b> face finder that sees small faces (shipped 29 Dec); <b>RANK-03</b> "faces don't apply" instead of "faces scored zero"</li>
     <li><b>RANK-04</b> subject sharpness; <b>RANK-05</b> fixed working size; <b>RANK-06</b> grain ≠ sharpness</li>
     <li><b>RANK-08</b> expression weights decided by data; <b>ADOPT-09</b> README claims corrected</li>
     <li><b>RANK-10</b> show why each pick was made</li>
@@ -1106,7 +1106,7 @@ const ITEMS = [
   {
     id: "RANK-02",
     title: "The face finder misses every face narrower than ~1/5 of the frame (E6)",
-    status: "open",
+    status: "shipped",
     priority: "P0",
     severity: "Critical",
     category: "ranking",
@@ -1120,6 +1120,10 @@ const ITEMS = [
     fieldEvidence: "Real-event check 2026-12-29: 128 wedding photos, each with at least one family member's face that YuNet had found. The app's own finder reported no face at all in 85 of them (66%), including 17 of the 27 judged best.",
     files: ["core/faces.py:45,159-196,316-402,404-421,490-564", "assets/models/"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "50985b3",
+    shipNote: "Built with the finder already in the app, run over overlapping tiles of a 1600 px copy, so there is nothing new to download or license. YuNet was not on this PC and was not compared. MEASURED on the same 128 wedding photos: a face is found in 128 (was 43), 942 faces in all (was 64), expressions read in 127 (was 40). FALSE FACES, checked by eye: 2 in 341 sampled hits at the new default bar; on 36 pictures that ship with Windows, one glowing shape still counts (twice, the picture is there twice), and the old finder counts it too. CLOSE-UPS: 60 real faces cropped to fill 20% to 90% of the frame are all still found. COST: 0.06 s a photo instead of 0.04 s (24-megapixel originals, 8 at once). Every main face is now read on its own with no five-face limit, and small background faces no longer count towards blinks and smiles. Tests run the real models on drawn faces (tests/drawn_faces.py), so no real person's photo is in the repo. KNOWN GAPS: faces turned fully away, mostly covered or under about 2% of the photo's width can still be missed. Photos scanned earlier keep their old face results until they are scanned again. THE RANKING DID NOT IMPROVE YET: the score still puts a 'best' photo first only 57% of the time on Claude's own split, see RANK-08.",
   },
   {
     id: "RANK-03",
@@ -1218,8 +1222,10 @@ const ITEMS = [
     benefit: "The expression checks either count properly or stop being advertised, and serious portraits aren't penalised.",
     ifIgnored: "The README keeps promising signals that do nothing.",
     summary: "\"Natural expression\" can move a score by at most 0.012 and head-facing by 0.02 — below the 0.05 keep gap — so they are display-only while the README sells them as ranking signals. Separately, smiling is always better, which ranks a thoughtful portrait, a crying-baby keepsake or a serious formal photo as worse. Blendshapes are also read by hard-coded position (`face_shapes[9]`, `[44]`…), which breaks silently if MediaPipe reorders them. Fix: decide with RANK-01 data whether to give these signals real weight or drop them; make smile a preference (ties to SCORE-05); look blendshapes up by `category_name`.",
-    files: ["core/faces.py:247-314,441-488", "core/scoring.py"],
+    fieldEvidence: "Real-event check 2026-12-29, after RANK-02 made the faces readable, on 128 wedding photos split by Claude's eye (not Nitin's labels): how squarely people face the camera put a 'best' photo above a 'not so great' one 79% of the time (55% before RANK-02), eyes open 64%, smile 62%. The overall score stayed at 57%, because facing the camera is only 2% of it. A first signal that this weight is too low, to be settled with RANK-01 labels and not from this split.",
+    files: ["app/core/faces.py", "app/core/scoring.py"],
     createdAt: "2026-10-10",
+    updatedAt: "2026-12-29",
   },
   {
     id: "RANK-09",
@@ -2024,7 +2030,7 @@ const ITEMS = [
     trialEvidence: "Tried by hand on a real wedding folder of 2,211 photos (2026-12-29) with throwaway scripts, using YuNet to find faces and two offline models to compare them. Known photos of the same person scored 0.39-1.00 against each other and two different people at most 0.13 (AuraFace). 10,375 faces were found in 2,104 of the photos, at about 10 photos a second on the 24-core PC, working from 1600 px copies. Result for two people: 128 photos matched (6%) and 13 more went to a check-by-eye list. **What made it work:** a second pass. Clear matches to the known photos (both models at or above 0.50) became same-event examples, and every face was scored again against its five closest examples. That opened a clean gap for one person (almost nothing between 0.35 and 0.55). **What went wrong:** one guest scored up to 0.53 against another woman, more than some true side-on shots (0.41-0.49), so one fixed cut-off is not enough. Comparing each face with the other guests' faces as well picked out the real misses. Turned-away, hidden and very small faces were found only by looking at the shots taken right before and after a match, with the same clothes. Checked by eye on contact sheets of the matches, near-misses and neighbouring shots; not all 2,211 photos were viewed, so the number missed is not known.",
     buildNotes: "Put the second pass and the 'neighbouring shot' check into the design, not only a single similarity score. The unsure list should show the face crop beside the known face so each check takes a second.",
     modelChoice: "Candidates with licences that allow a public release (re-check before shipping): OpenCV SFace (Apache 2.0, 37 MB, runs through the OpenCV already bundled, `cv2.FaceRecognizerSF`) and AuraFace (Apache 2.0, 249 MB, needs ONNX Runtime). Avoid the InsightFace buffalo models: non-commercial licence. Start with SFace for size and measure its mistakes against AuraFace.",
-    linksTo: "Needs RANK-02 first (the current face finder misses most faces in group photos, and YuNet, its proposed fix, is what the trial used). SAFE-13 matters more once the app knows who is in a photo.",
+    linksTo: "RANK-02 shipped 2026-12-29, so the app now finds small faces, with its own finder run over tiles and not YuNet, which the trial used. Matching a person needs each face turned upright first: the same finder already reports eye, nose and mouth positions, which find_faces does not pass on yet. SAFE-13 matters more once the app knows who is in a photo.",
     files: ["app/core/faces.py", "app/core/session_store.py", "app/core/pipeline.py", "app/ui/review_view.py", "app/core/people.py (new)", "assets/models/"],
     createdAt: "2026-12-29",
   },
