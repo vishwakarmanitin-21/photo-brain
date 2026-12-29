@@ -118,6 +118,38 @@ class EverybodySeenTests(unittest.TestCase):
         self.assertEqual({"few"}, kept)
 
 
+class FacesDecideTests(unittest.TestCase):
+    """Within one moment the shot in which the people look best is kept, for everyone too."""
+    CLEAR = dict(main=True, sharpness=120.0, eyes_open=0.9, frontal=0.8)
+
+    def _face(self, **changes):
+        return Face(0.1, 0.1, 0.1, 0.15, **{**self.CLEAR, "smile": 0.7, **changes})
+
+    def _keeps(self, better, worse):
+        """`better` shows these faces and the whole photo scores a little lower."""
+        self.assertEqual({"better"}, _kept([
+            _photo("better", 0, 0.70, faces=better), _photo("worse", 5, 0.73, LOOK_A2, faces=worse)]))
+
+    def test_the_better_faces_win_over_the_sharper_background(self):
+        self._keeps((self._face(),), (self._face(smile=0.0, frontal=0.3),))
+
+    def test_a_blur_a_covered_face_or_a_back_is_nobody_shown(self):
+        extras = {"blurred": dict(sharpness=5.0), "covered": dict(eyes_open=None, smile=None, frontal=None),
+                  "turned away": dict(frontal=0.0)}
+        for what, changes in extras.items():
+            with self.subTest(what):
+                self._keeps((self._face(),), (self._face(), self._face(**changes)))
+
+    def test_those_behind_somebody_in_front_are_still_shown(self):
+        behind = Face(0.5, 0.5, 0.04, 0.06, sharpness=60.0, eyes_open=0.9, smile=0.5, frontal=0.8)
+        three = tuple(self._face(smile=0.1, frontal=0.5) for _ in range(3))
+        self._keeps((self._face(), behind, behind), three)
+
+    def test_different_moments_are_still_ranked_by_the_whole_photo(self):
+        photos = [_photo("plain", 0, 0.80), _photo("face", 600, 0.55, faces=(self._face(),))]
+        self.assertEqual({"plain"}, _kept(photos, Amount.BEST))
+
+
 class FaultTests(unittest.TestCase):
     def test_faults_in_plain_words(self):
         face = dict(face_count=1, face_sharpness=90.0, eyes_open_score=0.8)
@@ -142,6 +174,20 @@ class FaultTests(unittest.TestCase):
         balanced, more = suggest(blink)["blink"], suggest(blink, Amount.MORE)["blink"]
         self.assertEqual((Verdict.ARCHIVE, True), (balanced.verdict, balanced.check))
         self.assertEqual((Verdict.KEEP, True), (more.verdict, more.check))
+
+    def test_a_moment_with_only_soft_faces_is_kept_for_the_user_to_check(self):
+        def soft(sharpness, amount=Amount.BALANCED):
+            photo = _photo("soft", face_count=1, eyes_open_score=0.9, face_sharpness=sharpness)
+            found = suggest([photo], amount)["soft"]
+            return found.verdict, found.check
+
+        self.assertEqual((Verdict.KEEP, True), soft(10.0))
+        self.assertEqual((Verdict.ARCHIVE, True), soft(5.0), "plainly blurred")
+        self.assertEqual((Verdict.ARCHIVE, True), soft(10.0, Amount.BEST))
+
+    def test_a_soft_shot_never_replaces_a_sharp_one(self):
+        soft = _photo("soft", 0, 0.8, face_count=1, eyes_open_score=0.9, face_sharpness=10.0)
+        self.assertEqual({"sharp"}, _kept([soft, _photo("sharp", 5, 0.6, face_count=1, eyes_open_score=0.9, face_sharpness=90.0)]))
 
     def test_unreadable_file_is_never_moved(self):
         result = suggest([_photo("dead", score=0.0, sharpness=0.0, brightness=0.0)])["dead"]

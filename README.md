@@ -103,7 +103,7 @@ The scan pipeline runs in the background with live progress:
 6. **Expression Analysis** — eyes-open and smile scoring for the main faces in a photo, each read on its own; small background faces are left out
 7. **EXIF Events** — groups photos by time proximity using EXIF timestamps
 8. **Cluster** — groups near-duplicates by perceptual-hash similarity **and** capture-time proximity: two photos are only grouped if their pHashes are close **and** they were taken within ~30 minutes of each other, so a coincidental hash collision between shots from different days/occasions no longer lands them in the same group. (Exact byte-identical duplicates are grouped regardless of time.)
-9. **Shortlist** — picks the best shot of every moment and gives each photo a verdict and a reason
+9. **Shortlist** — picks the best shot of every moment, by how the people in it look, and gives each photo a verdict and a reason
 
 ### 3. Final check
 

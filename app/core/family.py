@@ -8,7 +8,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Mapping, Optional, Sequence
 
 import numpy as np
 
@@ -85,11 +85,16 @@ def judge_family_photo(photo: Photo, match: FamilyMatch) -> float:
 
     A photo they may be in stands below every photo they are surely in.
     """
-    if not match.faces:
-        return photo.quality_score - (0.0 if match.sure else 1.0)
-    scores = [judge_family_face(face) for face in match.faces]
+    return judge_people(photo, match.faces) - (0.0 if match.sure else 1.0)
+
+
+def judge_people(photo: Photo, faces: Sequence[Face]) -> float:
+    """How good a photo of these people it is, led by whoever looks worst."""
+    if not faces:
+        return photo.quality_score
+    scores = [judge_family_face(face) for face in faces]
     people = 0.7 * min(scores) + 0.3 * sum(scores) / len(scores)
-    return 0.8 * people + 0.2 * photo.quality_score - (0.0 if match.sure else 1.0)
+    return 0.8 * people + 0.2 * photo.quality_score
 
 
 def _clearness(face: Face) -> float:

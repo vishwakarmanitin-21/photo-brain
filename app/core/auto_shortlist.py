@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Iterable, Mapping, Optional
 
 from app.core.clutter import is_screenshot, name_clutter
-from app.core.family import FamilyMatch, judge_family_photo
+from app.core.family import FamilyMatch, judge_family_photo, judge_people
 from app.core.hashing import hamming_distance
 from app.core.models import Face, Photo, Verdict
 from app.core.scoring import best_first, is_low_quality
@@ -62,6 +62,8 @@ _SHUT_EYES = 0.35
 # Family is only called blurred when it plainly is. Of 129 family photos 30 were below
 # the limit for others, most of them pleasant and only a little soft; below this none was.
 _SOFT_FAMILY = 7.0
+# Turned further away than this, a face shows too little to count as somebody shown.
+_TURNED_AWAY = 0.1
 # One face's eyes can only be read when it faces the camera. Of 68 event faces with a
 # low eye reading, those turned this far to it and below this reading had their eyes
 # closed or down almost every time; side-on ones mostly had them open.
@@ -73,6 +75,7 @@ _EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
 _CROWD = 8
 _CROWD_SEEN = 0.75
 
+_FACES_BLURRED = "Faces blurred"
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
 
@@ -100,7 +103,7 @@ def find_fault(photo: Photo) -> Optional[str]:
     if photo.is_video:
         return "Too short, probably an accident" if photo.duration < ACCIDENT_SECONDS else None
     if photo.face_count > 0 and 0.0 < photo.face_sharpness < _SOFT_FACE:
-        return "Faces blurred"
+        return _FACES_BLURRED
     if (0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES
             and (not photo.faces or any(_eyes_closed(face) for face in photo.faces))):
         return "Eyes closed"
@@ -117,6 +120,15 @@ def find_family_fault(photo: Photo, match: FamilyMatch) -> Optional[str]:
             _eyes_closed(face) and face.eyes_open < _SHUT_EYES for face in match.faces):
         return "Family’s eyes closed"
     return None
+
+
+def _is_shown(face: Face) -> bool:
+    """Whether a photo really shows this person: not a blur, a covered face or the back of a head."""
+    if 0.0 < face.sharpness < _SOFT_FAMILY:
+        return False
+    if face.eyes_open is None:
+        return face.sharpness <= 0.0    # never measured, so nothing is known against it
+    return (face.frontal or 0.0) >= _TURNED_AWAY
 
 
 def _eyes_closed(face: Face) -> bool:
@@ -213,14 +225,16 @@ class _Moments:
         return bool(a.phash and b.phash and hamming_distance(a.phash, b.phash) <= limit)
 
 
-def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules) -> dict[str, float]:
+def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules,
+                in_picture: Mapping[str, int]) -> dict[str, float]:
     """How many of the people of its moment each photo shows, 0 to 1, by photo id.
 
-    `people` is how many faces that matter each photo shows. In a series somebody
-    looks away or steps out, and the faces left can still score well; people want
-    the shot with everybody in it. On 34 series this keeps a shot marked best in 30
-    instead of 27, and in 21 instead of 12 when keeping only the best (4 series
-    labelled by the user, 30 by Claude).
+    `people` is how many faces that matter each photo shows, `in_picture` how many it
+    shows at all: when one friend leans into the front, those behind are still there.
+    In a series somebody looks away or steps out, and the faces left can still score
+    well; people want the shot with everybody in it. On 34 series this keeps a shot
+    marked best in 30 instead of 27, and in 21 instead of 12 when keeping only the best
+    (4 series labelled by the user, 30 by Claude).
     """
     moments = _Moments(rules)
     groups: dict[str, int] = {}
@@ -233,7 +247,8 @@ def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules) -
         most = max([people[photo.id], groups.get(photo.cluster_id or "", 0)]
                    + [people[other.id] for _, _, other in moments.near(photo)])
         everybody = most if most < _CROWD else most * _CROWD_SEEN
-        shares[photo.id] = min(1.0, people[photo.id] / everybody) if most else 1.0
+        here = max(people[photo.id], in_picture.get(photo.id, 0))
+        shares[photo.id] = min(1.0, here / everybody) if most else 1.0
     return shares
 
 
@@ -262,11 +277,21 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     score = {p.id: p.quality_score for p in photos} if family is None else {
         p.id: judge_family_photo(p, family[p.id]) for p in photos if p.id in family}
     judged = [p for p in photos if p.id in score]
-    seen = _share_seen(judged, {
-        p.id: sum(face.main for face in p.faces) if family is None else len(family[p.id].faces)
-        for p in judged}, rules)
+    main = {p.id: [face for face in p.faces if face.main] for p in judged}
+    # Within a moment the scene is the same and the people make the difference. On 109
+    # moments picked by eye, judging them by their faces for everyone too, not only for
+    # the family, keeps a good shot in 103 instead of 87 (with _is_shown and the soft
+    # faces below). Those moments were used for tuning: on 20 other bursts it is 15 both
+    # ways, and 17 instead of 15 when keeping more. Where people look, read from their
+    # eyes, was tried too and made no set better.
+    value = score if family is not None else {p.id: judge_people(p, main[p.id]) for p in judged}
+    seen = _share_seen(
+        judged,
+        {p.id: sum(map(_is_shown, main[p.id] if family is None else family[p.id].faces)) for p in judged},
+        rules,
+        {p.id: sum(map(_is_shown, p.faces)) for p in judged} if family is None else {})
     # Only for choosing within a moment; a photo that is perhaps of the family stays below zero.
-    in_moment = {i: value * seen[i] if value > 0.0 else value for i, value in score.items()}
+    in_moment = {i: v * seen[i] if v > 0.0 else v for i, v in value.items()}
 
     def stand_for_moment(photo: Photo) -> None:
         if photo.cluster_id:
@@ -318,6 +343,11 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
         better = kept_instead(photo)
         if better is not None:
             result[photo.id] = set_aside_for(photo, better, fault)
+        elif rules.drop_below <= 0.0 and fault == _FACES_BLURRED and photo.face_sharpness >= _SOFT_FAMILY:
+            # Only a little soft, and nothing better shows this moment. Of 32 such photos
+            # looked at by eye most were worth having, so the user decides.
+            result[photo.id] = Suggestion(Verdict.KEEP, f"{fault}, only shot", check=True)
+            stand_for_moment(photo)
         elif rules.drop_faulty or is_low_quality(photo):
             # The only shot of its moment: set aside, but let the user see it.
             result[photo.id] = Suggestion(Verdict.ARCHIVE, f"{fault}, only shot", check=True)

@@ -383,7 +383,7 @@ class FamilyShortlistTests(unittest.TestCase):
         self.assertEqual(Verdict.KEEP, result["p11"].verdict)
         self.assertEqual("p11", result["p10"].better_photo_id)
         everyone = suggest(crowd.photos, Amount.BALANCED)
-        self.assertEqual(Verdict.KEEP, everyone["p10"].verdict)     # without family it is the other way round
+        self.assertEqual(Verdict.KEEP, everyone["p11"].verdict)     # and so it is for everyone
 
     def test_a_blinking_stranger_is_no_fault_a_blinking_mother_is(self):
         blink = Face(0.4, 0.2, 0.15, 0.2, True, 150.0, 0.1, 0.0, 0.9)
