@@ -108,9 +108,14 @@ PhotoBrain opens on its own result. Nothing has moved yet.
 
 - **Worth a look** — the decisions it is least sure of, each beside the shot it kept instead. Often this is all you need to check.
 - **Keeping** and **Setting aside** — everything else, with the reason under each photo ("Best of its moment", "Better shot kept", "Eyes closed", "Faces blurred"…).
+- **Whose photos** — *Everyone*, or *My family* to keep only the photos your family is in. The first time, click your family among the people PhotoBrain found in the folder; it recognises them in the next folders. Photos are then judged by how *they* look, not by strangers in the crowd. A photo they *may* be in is kept and shown under *Worth a look*, never silently set aside.
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
 Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back. A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
+
+**What PhotoBrain knows about faces stays on your PC.** It describes faces only after you use *My family*. A description is a list of numbers; no names or pictures are kept with it. They are stored in the `.photobrain` folder beside your photos and in your own Windows profile, never in logs or exports. *Choose who… → Forget everyone* erases them all.
+
+*My family* needs a face-matching file that is not part of this repository: `face_recognition_sface_2021dec.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), saved in `assets/models/`. Without it the choice is hidden and everything else works.
 
 ### 4. Detailed review (optional)
 
@@ -287,13 +292,17 @@ photo-brain/
       faces.py                  # Face detection (whole photo + tiles) + expression analysis (mediapipe)
       events.py                 # EXIF date/time extraction + event grouping
       thumbnails.py             # Thumbnail cache management
-      session_store.py          # SQLite persistence layer (schema v7)
+      session_store.py          # SQLite persistence layer (schema v11)
+      people.py                 # Tells people apart: groups the faces of a folder
+      family.py                 # Which photos the family is in, and how they look there
+      known_people.py           # Remembers the family on this PC, and forgets it
       file_ops.py               # File move operations + undo
     ui/
       main_window.py            # Main window with screen navigation
       setup_view.py             # Home screen / folder selection
       scan_view.py              # Scan progress screen with live stats
       review_view.py            # Photo review screen with filters
+      people_dialog.py          # "Who is in your family?"
       dialogs.py                # Settings, confirmation, and result dialogs
       ranking_label_window.py   # Blind labelling window for the ranking scorecard
     workers/

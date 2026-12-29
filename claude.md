@@ -32,7 +32,7 @@ Strict separation:
 
 ## Current Status
 
-- Schema version: **8** (v7→v8 adds `applied` column to clusters for per-cluster apply)
+- Schema version: **11** (v11 adds `face_prints`: what tells people apart; private, never log or export it)
 - Phase 1+2 complete: scan, cluster, score, review, apply, undo, face detection, EXIF events
 - Verdicts: KEEP (move to 03_KEEP), ARCHIVE (move to archive folders), DELETE (Recycle Bin — NOT reversible)
 

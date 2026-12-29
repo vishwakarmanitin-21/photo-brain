@@ -687,7 +687,7 @@
 </noscript>
 
 <section class="summary" id="summary" aria-label="Summary">
-  <p class="lead"><b>Update, 29 Dec 2026 — the app now does the shortlisting.</b> It decides on every photo and the user does one final check (UX-27). Focus is judged on the faces (RANK-04). The next big step for family photos is FEAT-08, recognising who is in them.</p>
+  <p class="lead"><b>Update, 29 Dec 2026 — the app now does the shortlisting.</b> It decides on every photo and the user does one final check (UX-27). Focus is judged on the faces (RANK-04). <b>My family</b> (FEAT-08, RANK-11) works on a PC that has the face-matching file: point your family out once, and only their photos are kept, judged by how they look. Before it can be released to others: try it on a second event and settle the terms of that file.</p>
   <p class="lead"><b>Update, 10 Oct 2026 — the ranking is the problem now.</b> Nitin reports the app "is not able to actually effectively rank photos", and a re-audit agrees: copies and obvious junk are handled well, but the face finder misses most faces in group and travel shots, sharpness is judged on the whole frame instead of the subject, there is no sense of what makes a photo <i>good</i>, and the picks have never been measured against a human's. Ten new RANK items (plus UX-16, CLUST-04, ADOPT-09) are in <a href="#report-ranking">the ranking evidence below</a>; <b>RANK-01, a scorecard against real picks, comes first</b>. Recommend holding the public launch (ADOPT-04/05/07) until RANK-01–06 are done — launching a "best-shot picker" whose picks miss would spend the one first impression these communities give.</p>
   <div class="summary-grid">
     <div class="summary-card">
@@ -1284,7 +1284,7 @@ const ITEMS = [
   {
     id: "RANK-11",
     title: "Best photos of my family: judge a photo by how my family looks in it, not by anyone in the crowd",
-    status: "open",
+    status: "shipped",
     priority: "P1",
     severity: "High",
     category: "ranking",
@@ -1298,6 +1298,10 @@ const ITEMS = [
     linksTo: "Needs RANK-02 (finds the faces), FEAT-08 (knows whose they are) and RANK-04 (focus measured on the face). RANK-09 adds composition and light on top.",
     files: ["app/core/scoring.py", "app/core/faces.py", "app/core/shortlist.py", "app/ui/review_view.py"],
     createdAt: "2026-12-29",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "b782b06",
+    shipNote: "With My family switched on, a photo is judged by the family faces in it: size, focus, open eyes, facing the camera and smile, led by whoever looks worst; strangers no longer count. Measured against Claude's own earlier split of 125 wedding photos (27 best, 98 not so great): it puts the better one of a pair first 90% of the time, the whole-photo score 63%. 'Only the best' keeps 19 photos, 13 of them among those 27 (7 before). One event and not Nitin's own picks, so not yet proof; RANK-01 is where that gets settled. A separate Best folder was not built: 'Only the best' does that job. Not judged: a hand or head in front of the face, coloured light on the skin (RANK-09).",
   },
   {
     id: "SAFE-01",
@@ -2117,11 +2121,12 @@ const ITEMS = [
     buildNotes: "Put the second pass and the 'neighbouring shot' check into the design, not only a single similarity score. The unsure list should show the face crop beside the known face so each check takes a second.",
     modelChoice: "Candidates with licences that allow a public release (re-check before shipping): OpenCV SFace (Apache 2.0, 37 MB, runs through the OpenCV already bundled, `cv2.FaceRecognizerSF`) and AuraFace (Apache 2.0, 249 MB, needs ONNX Runtime). Avoid the InsightFace buffalo models: non-commercial licence. Start with SFace for size and measure its mistakes against AuraFace.",
     linksTo: "RANK-02 shipped 2026-12-29, so the app now finds small faces, with its own finder run over tiles and not YuNet, which the trial used. Matching a person needs each face turned upright first: the same finder already reports eye, nose and mouth positions, which find_faces does not pass on yet. SAFE-13 matters more once the app knows who is in a photo.",
-    files: ["app/core/faces.py", "app/core/session_store.py", "app/core/pipeline.py", "app/ui/review_view.py", "app/core/people.py (new)", "assets/models/"],
+    files: ["app/core/faces.py", "app/core/session_store.py", "app/core/pipeline.py", "app/ui/review_view.py", "app/core/people.py", "app/core/family.py", "app/core/known_people.py", "app/ui/people_dialog.py", "assets/models/"],
     createdAt: "2026-12-29",
-    modelNote: "Checked 2026-12-29: SFace is 38.7 MB (Apache 2.0, OpenCV Zoo). Its page does not state the terms of the photos it was trained on: fine to try on this PC, to be settled before a public release. Nitin approved the download 2026-12-29; not on the PC yet.",
+    modelNote: "Checked 2026-12-29: SFace is 38.7 MB (Apache 2.0, OpenCV Zoo). Its page does not state the terms of the photos it was trained on: fine to try on this PC, to be settled before a public release. On this PC since 2026-12-29 (Nitin's yes) as assets/models/face_recognition_sface_2021dec.onnx, ignored by git. Without it the app hides the choice. CAREFUL: photobrain.spec packs the whole assets folder, so an installer built on this PC would contain it; one built on GitHub does not.",
     updatedAt: "2026-12-29",
-    progress: "GROUNDWORK SHIPPED 2026-12-29 (2a89ec0): the scan records every face on its own (place, focus, eyes, smile, how squarely it faces the camera; schema 10), which matching a person and RANK-11 both build on. REMAINING: the face-matching model, telling people apart, the People screen, and the family choice in the final check.",
+    progress: "WORKS 2026-12-29 on a PC that has the matching file (b782b06). After a scan the final check asks 'Whose photos: Everyone / My family'. The user clicks their family among the people found in the folder (no names, no example photos to pick), and the next folders recognise them. Not in a photo: set aside. May be in it (turned away, tiny, or a shot seconds before or after one of theirs): kept and shown under Worth a look. Face descriptions are made only once this is used, stay on the PC (session database schema 11, and people.db in the user's profile) and are erased by 'Forget everyone'. REMAINING: (1) try it on a second event and on the full 2,211-photo folder; (2) settle the terms of the matching file before a public release; (3) 'all of them' and 'only them' choices, if wanted.",
+    measured: "2026-12-29, 141 wedding photos, 1,174 faces, the two people who are together in most of them: one tick each found 129 photos for sure and 10 more as 'may be', 2 left out; every one of these photos should have one of them. For 24 other people about 4% of photos were wrongly 'may be' (median; up to 35% for one). Learned in one part of the event and looked for in another, the right people scored 0.48 or more, 99% of the wrong ones 0.34 or less, the highest 0.54. First use on an already scanned folder takes 7 s; a scan takes 20 s instead of 18 s; grouping 30,000 made-up faces takes 4 s. Not measured: another event, photos years apart, children growing up, the larger AuraFace model.",
   },
   {
     id: "PERF-01",
