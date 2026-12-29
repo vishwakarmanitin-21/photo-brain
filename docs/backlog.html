@@ -1263,7 +1263,7 @@ const ITEMS = [
   {
     id: "RANK-10",
     title: "The app never says why it ranked a photo where it did, so a wrong pick can't be spotted or reported",
-    status: "in-progress",
+    status: "shipped",
     priority: "P2",
     severity: "Medium",
     category: "ranking",
@@ -1277,6 +1277,9 @@ const ITEMS = [
     createdAt: "2026-10-10",
     updatedAt: "2026-12-29",
     progress: "REASONS SHIPPED 2026-12-29 (6323f73): every photo in the final check says why it is kept or set aside. REMAINING: the reason in the detailed review and Compare, and face boxes drawn in Compare so a missed face can be seen.",
+    shippedAt: "2026-12-29",
+    shippedBy: "6323f73, 2a89ec0",
+    shipNote: "Every photo says why it is kept or set aside, in the final check, the detailed review, Compare and the large view. Compare has 'Show the faces PhotoBrain found' and the large view has F: a box on every face, green when fine, red with the problem named (not sharp / not clearly visible / eyes closed or down), gray for passers-by. Labels checked by eye (Claude's) on 141 wedding photos: a first version was right on only about 4 of 9 'eyes closed' faces, because side-on faces and sunglasses read as shut; eyes are now judged only on faces turned to the camera, which named 23. 'Not clearly visible' also covers some people in sunglasses, and 1 of its 42 was not a face.",
   },
   {
     id: "RANK-11",
@@ -1760,7 +1763,7 @@ const ITEMS = [
   {
     id: "UX-28",
     title: "Photos set aside for a better shot land in a folder called LOW_QUALITY",
-    status: "open",
+    status: "shipped",
     priority: "P2",
     severity: "Medium",
     category: "ux",
@@ -1772,6 +1775,10 @@ const ITEMS = [
     summary: "The folder names date from before the shortlist. Renaming must keep recognising the old names: scans skip them and undo relies on the logged paths.",
     files: ["app/core/file_ops.py", "app/core/scanner.py", "README.md"],
     createdAt: "2026-12-29",
+    updatedAt: "2026-12-29",
+    shippedAt: "2026-12-29",
+    shippedBy: "5393c9a",
+    shipNote: "New sorts use 04_DUPLICATES and 05_SET_ASIDE. Folders with the old names are left as they are; scans still skip them and undo still works on them.",
   },
   {
     id: "PERF-12",
@@ -2096,7 +2103,7 @@ const ITEMS = [
   {
     id: "FEAT-08",
     title: "Keep only the photos my family is in: teach the app a few known faces, then sort everything else out",
-    status: "open",
+    status: "in-progress",
     priority: "P1",
     severity: "High",
     category: "feature",
@@ -2112,7 +2119,9 @@ const ITEMS = [
     linksTo: "RANK-02 shipped 2026-12-29, so the app now finds small faces, with its own finder run over tiles and not YuNet, which the trial used. Matching a person needs each face turned upright first: the same finder already reports eye, nose and mouth positions, which find_faces does not pass on yet. SAFE-13 matters more once the app knows who is in a photo.",
     files: ["app/core/faces.py", "app/core/session_store.py", "app/core/pipeline.py", "app/ui/review_view.py", "app/core/people.py (new)", "assets/models/"],
     createdAt: "2026-12-29",
-    modelNote: "Checked 2026-12-29: SFace is 38.7 MB (Apache 2.0, OpenCV Zoo). Its page does not state the terms of the photos it was trained on: fine to try on this PC, to be settled before a public release. Not downloaded: waiting on Nitin's yes.",
+    modelNote: "Checked 2026-12-29: SFace is 38.7 MB (Apache 2.0, OpenCV Zoo). Its page does not state the terms of the photos it was trained on: fine to try on this PC, to be settled before a public release. Nitin approved the download 2026-12-29; not on the PC yet.",
+    updatedAt: "2026-12-29",
+    progress: "GROUNDWORK SHIPPED 2026-12-29 (2a89ec0): the scan records every face on its own (place, focus, eyes, smile, how squarely it faces the camera; schema 10), which matching a person and RANK-11 both build on. REMAINING: the face-matching model, telling people apart, the People screen, and the family choice in the final check.",
   },
   {
     id: "PERF-01",
