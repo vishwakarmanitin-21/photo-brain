@@ -3,7 +3,7 @@
 The bundled detector (BlazeFace short-range) shrinks whatever it is given to
 128x128, so over a whole photo it only sees faces wider than about a fifth of
 the frame. Smaller faces are found by running it over overlapping tiles of a
-working copy (RANK-02).
+working copy, then looking again, centred, at anything it was unsure of (RANK-02).
 """
 import logging
 import os
@@ -48,14 +48,16 @@ _MODELS = {
 }
 
 # Tiled detection (RANK-02). Tile sizes are fractions of the working copy's long
-# side: together they cover faces from close-up down to ~2% of the photo's width.
+# side: together they cover faces from close-up down to ~1.5% of the photo's width.
 _WORKING_LONG_SIDE = 1600
-_TILE_DIVISORS = (2, 4, 6.5)
+_TILE_DIVISORS = (2, 4, 6.5, 10)
 _TILE_STRIDE = 0.6      # neighbouring tiles overlap by 40%, so no face is only ever cut in half
 _MIN_TILE = 96          # below this a tile is mostly upscaling blur
-# A face wider than this share of the photo's short side barely fits in a tile, so
-# the whole-photo pass is trusted to judge it alone.
-_FRAME_FILLING = 0.5
+_UNSURE_DIVISOR = 10    # tiles this small misread often enough that every hit is looked at again
+
+# The second look: the face fills 1/2, then 1/3, of a crop scaled to this size.
+_SECOND_LOOK_ZOOMS = (2.0, 3.0)
+_SECOND_LOOK_SIZE = 256
 
 # QUAL-01: minimum detector confidence a detection must reach to be counted.
 # The mediapipe detector runs with a permissive 0.3 floor; this post-filter is
@@ -80,14 +82,21 @@ def get_min_confidence() -> float:
 
 
 def _required_score() -> float:
-    """The detector score a face must reach, given the user's threshold.
+    """The detector score that counts as a face outright, given the user's threshold.
 
-    A photo is ~100 tiles, so the detector gets ~100 chances to mistake a hand
+    A photo is ~300 tiles, so the detector gets ~300 chances to mistake a hand
     or a patterned fabric for a face. Checked by eye on 141 event photos: at
     0.5-0.6 nearly every hit was false, at 0.7-0.8 about a quarter, at 0.8 and
     above 2 of 341. The default threshold of 0.5 therefore maps to 0.8.
     """
     return 0.6 + 0.4 * _min_confidence
+
+
+# A hit this far below the required score is worth a second look, and passes it
+# at this much below. On the same photos this added 138 faces, many side-on or
+# partly covered, of which about 4 were false (car wheels, hands).
+_DOUBTFUL_MARGIN = 0.2
+_SECOND_LOOK_MARGIN = 0.1
 
 
 @dataclass(frozen=True)
@@ -201,12 +210,7 @@ def _merge_boxes(boxes: list[FaceBox]) -> list[FaceBox]:
     """Collapse repeat sightings of a face into its most confident box."""
     merged: list[FaceBox] = []
     for box in sorted(boxes, key=lambda b: (-b.score, b.y, b.x, b.width, b.height)):
-        for i, kept in enumerate(merged):
-            if _same_face(box, kept):
-                if box.close and not kept.close:
-                    merged[i] = replace(kept, close=True)
-                break
-        else:
+        if not any(_same_face(box, kept) for kept in merged):
             merged.append(box)
     return merged
 
@@ -225,11 +229,49 @@ def _detect_region(detector, rgb, x: int, y: int, size: int) -> list[tuple]:
     return found
 
 
+def _square_around(rgb, box: FaceBox, zoom: float, border: int):
+    """A square crop centred on a face and `zoom` times its size, or None.
+
+    Where the photo ends the crop is filled in, so the face stays central.
+    """
+    h, w = rgb.shape[:2]
+    side = max(box.width, box.height) * zoom
+    left, top = int(box.x + box.width / 2 - side / 2), int(box.y + box.height / 2 - side / 2)
+    right, bottom = int(left + side), int(top + side)
+    crop = rgb[max(0, top):min(h, bottom), max(0, left):min(w, right)]
+    if crop.size == 0:
+        return None
+    return cv2.copyMakeBorder(
+        crop, max(0, -top), max(0, bottom - h), max(0, -left), max(0, right - w), border)
+
+
+def _second_look(detector, rgb, box: FaceBox) -> float:
+    """The lower of two centred scores for a doubtful hit; 0.0 if it isn't seen again.
+
+    A tile cuts the photo at an arbitrary place, which costs real faces part of
+    their score. Centred, they recover it, while hands and wheels mostly don't.
+    """
+    size = _SECOND_LOOK_SIZE
+    lowest = 1.0
+    for zoom in _SECOND_LOOK_ZOOMS:
+        crop = _square_around(rgb, box, zoom, cv2.BORDER_CONSTANT)
+        if crop is None:
+            return 0.0
+        crop = cv2.resize(crop, (size, size), interpolation=cv2.INTER_AREA)
+        score = 0.0
+        for x, y, w, h, found in _detect_region(detector, crop, 0, 0, size):
+            off_centre = max(abs(x + w / 2 - size / 2), abs(y + h / 2 - size / 2)) / size
+            if off_centre < 0.12 and 0.6 < w * zoom / size < 1.6:
+                score = max(score, found)
+        lowest = min(lowest, score)
+    return lowest
+
+
 def find_faces(rgb) -> list[FaceBox]:
     """Every face in a decoded photo, most confident first.
 
-    One pass over the whole photo catches close-ups; overlapping tiles of three
-    sizes catch everyone else.
+    One pass over the whole photo catches close-ups; overlapping tiles of four
+    sizes catch everyone else. Clear hits count, doubtful ones get a second look.
     """
     h, w = rgb.shape[:2]
     if h == 0 or w == 0:
@@ -244,27 +286,32 @@ def find_faces(rgb) -> list[FaceBox]:
     work_h, work_w = work.shape[:2]
     long_side = max(work_h, work_w)
 
-    boxes: list[FaceBox] = []
+    def hits(x: int, y: int, size: int, bar: float) -> list[FaceBox]:
+        return [FaceBox(bx / scale, by / scale, bw / scale, bh / scale, score, False)
+                for bx, by, bw, bh, score in _detect_region(detector, work, x, y, size)
+                if score >= bar and bw > 0 and bh > 0]
 
-    def collect(found, bar: float, close: bool) -> None:
-        for x, y, bw, bh, score in found:
-            if score >= bar and bw > 0 and bh > 0:
-                boxes.append(FaceBox(x / scale, y / scale, bw / scale, bh / scale, score, close))
-
-    # The whole-photo pass is let in at the looser bar to mark a face the tiles
-    # are sure of as close. On its own it must clear `required`, unless the face
-    # fills the frame.
     required = _required_score()
-    collect(_detect_region(detector, work, 0, 0, long_side), _min_confidence, True)
+    whole = hits(0, 0, long_side, _min_confidence)
+    sure = [b for b in whole if b.score >= required]
+    doubtful = [b for b in whole if b.score < required]
     for divisor in _TILE_DIVISORS:
         tile = round(long_side / divisor)
         if tile < _MIN_TILE:
             break
         for y in _tile_starts(work_h, tile):
             for x in _tile_starts(work_w, tile):
-                collect(_detect_region(detector, work, x, y, tile), required, False)
-    return [b for b in _merge_boxes(boxes)
-            if b.score >= required or b.width >= _FRAME_FILLING * min(h, w)]
+                for box in hits(x, y, tile, required - _DOUBTFUL_MARGIN):
+                    clear = box.score >= required and divisor != _UNSURE_DIVISOR
+                    (sure if clear else doubtful).append(box)
+
+    found = _merge_boxes(sure)
+    for box in _merge_boxes(doubtful):
+        if (not any(_same_face(box, known) for known in found)
+                and _second_look(detector, rgb, box) >= required - _SECOND_LOOK_MARGIN):
+            found.append(box)
+    return [replace(b, close=any(_same_face(b, seen) for seen in whole))
+            for b in _merge_boxes(found)]
 
 
 # A face at least this fraction of the largest face's area is a subject of the
@@ -509,18 +556,9 @@ def _analyze_face(rgb, box: FaceBox, landmarker):
     (turned away, covered, too blurred)."""
     import mediapipe as mp
 
-    h, w = rgb.shape[:2]
-    # A square around the face with half a face of context on every side. Where
-    # the photo ends, the missing part is filled in, so the face stays central.
-    side = max(box.width, box.height) * 2.0
-    left, top = int(box.x + box.width / 2 - side / 2), int(box.y + box.height / 2 - side / 2)
-    right, bottom = int(left + side), int(top + side)
-    crop = rgb[max(0, top):min(h, bottom), max(0, left):min(w, right)]
-    if crop.size == 0:
+    crop = _square_around(rgb, box, 2.0, cv2.BORDER_REPLICATE)
+    if crop is None:
         return None
-    crop = cv2.copyMakeBorder(
-        crop, max(0, -top), max(0, bottom - h), max(0, -left), max(0, right - w),
-        cv2.BORDER_REPLICATE)
     if crop.shape[0] < _CROP_SIZE:
         crop = cv2.resize(crop, (_CROP_SIZE, _CROP_SIZE), interpolation=cv2.INTER_CUBIC)
 

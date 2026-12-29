@@ -20,7 +20,7 @@ class ConfidenceThresholdTests(unittest.TestCase):
         self._prev = get_min_confidence()
         self.addCleanup(set_min_confidence, self._prev)
 
-    def _count(self, whole_photo=(), in_tiles=()):
+    def _count(self, whole_photo=(), in_tiles=(), second_look=0.0):
         """Faces counted when the detector reports these (x, y, w, h, score) boxes.
 
         1600x1200 is the working size, so boxes are in the photo's own pixels.
@@ -32,7 +32,8 @@ class ConfidenceThresholdTests(unittest.TestCase):
 
         rgb = np.zeros((1200, 1600, 3), dtype=np.uint8)
         with patch.object(faces, "_get_detector", return_value=None), \
-             patch.object(faces, "_detect_region", side_effect=fake_region):
+             patch.object(faces, "_detect_region", side_effect=fake_region), \
+             patch.object(faces, "_second_look", return_value=second_look):
             return len(faces.find_faces(rgb))
 
     def test_doubtful_tile_hits_are_dropped(self):
@@ -46,15 +47,22 @@ class ConfidenceThresholdTests(unittest.TestCase):
             set_min_confidence(setting)
             self.assertEqual(expected, self._count(in_tiles=boxes), f"setting {setting}")
 
-    def test_doubtful_whole_photo_hit_does_not_count_alone(self):
+    def test_doubtful_hit_counts_only_if_the_second_look_agrees(self):
         # An arm or a dress scored 0.5-0.7 by the whole-photo pass used to count,
         # and being large it turned the real faces into bystanders.
         set_min_confidence(0.5)
-        self.assertEqual(0, self._count(whole_photo=[(500, 300, 300, 300, 0.6)]))
+        for where in ("whole_photo", "in_tiles"):
+            hit = {where: [(500, 300, 300, 300, 0.65)]}
+            self.assertEqual(0, self._count(**hit, second_look=0.6), where)
+            self.assertEqual(1, self._count(**hit, second_look=0.75), where)
 
-    def test_frame_filling_face_counts_without_the_tiles(self):
+    def test_hopeless_tile_hit_gets_no_second_look(self):
         set_min_confidence(0.5)
-        self.assertEqual(1, self._count(whole_photo=[(300, 100, 900, 900, 0.6)]))
+        self.assertEqual(0, self._count(in_tiles=[(400, 400, 60, 60, 0.55)], second_look=0.99))
+
+    def test_strictness_setting_applies_to_the_second_look(self):
+        set_min_confidence(0.8)
+        self.assertEqual(0, self._count(in_tiles=[(400, 400, 60, 60, 0.80)], second_look=0.75))
 
     def test_same_face_in_many_tiles_counts_once(self):
         set_min_confidence(0.5)

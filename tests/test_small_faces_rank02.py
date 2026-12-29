@@ -4,6 +4,7 @@ These run the real bundled models on drawn faces (tests/drawn_faces.py).
 """
 import unittest
 
+import cv2
 import numpy as np
 
 from app.core import faces
@@ -31,8 +32,8 @@ class SmallFaceTests(unittest.TestCase):
         faces.set_min_confidence(faces.DEFAULT_FACE_MIN_CONFIDENCE)
 
     def test_group_of_six_small_faces_is_fully_found(self):
-        # A drawn face is ~45% of its head width: ~2.5% to ~8% of this photo.
-        for head in (340, 600, 1000):
+        # A drawn face is ~45% of its head width: ~1.7% to ~8% of this photo.
+        for head in (230, 340, 600, 1000):
             count, _area, distance, _isolation = faces.detect_faces("", rgb=_group(head))
             self.assertEqual((6, "far"), (count, distance), f"head {head}px")
 
@@ -44,10 +45,22 @@ class SmallFaceTests(unittest.TestCase):
         self.assertAlmostEqual(900, box.y + box.height / 2, delta=90)
 
     def test_close_up_is_still_one_close_face(self):
-        for head in (590, 420):
+        for head in (590, 420, 360):
             count, _area, distance, isolation = faces.detect_faces(
                 "", rgb=draw_people(800, 600, [(400, 300, head, OPEN)]))
             self.assertEqual((1, "close", 1.0), (count, distance, isolation), f"head {head}px")
+
+    def test_second_look_tells_a_face_from_a_wheel(self):
+        rgb = draw_people(2000, 1500, [(600, 700, 400, OPEN)])
+        cv2.circle(rgb, (1500, 700), 90, (40, 40, 40), -1)
+        for angle in range(0, 360, 72):
+            tip = (1500 + int(80 * np.cos(np.radians(angle))), 700 + int(80 * np.sin(np.radians(angle))))
+            cv2.line(rgb, (1500, 700), tip, (170, 170, 170), 14)
+        detector = faces._get_detector()
+        face = faces.FaceBox(510, 610, 180, 180, 0.7, False)
+        wheel = faces.FaceBox(1410, 610, 180, 180, 0.7, False)
+        self.assertGreater(faces._second_look(detector, rgb, face), 0.8)
+        self.assertLess(faces._second_look(detector, rgb, wheel), 0.7)
 
     def test_photo_without_people_has_no_faces(self):
         noise = np.random.default_rng(1).integers(0, 255, (1200, 1600, 3), dtype=np.uint8)
