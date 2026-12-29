@@ -3,13 +3,14 @@ import os
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QWidget, QFrame, QDialogButtonBox, QApplication,
+    QWidget, QFrame, QDialogButtonBox, QApplication, QCheckBox,
 )
 from PySide6.QtGui import QImage
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 
 from app.core.models import Photo, Verdict
 from app.ui import theme
+from app.ui.face_marks import face_marks
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import ZoomPanView
 
@@ -70,7 +71,7 @@ def _rating(score: float) -> int:
 class _PhotoPanel(QFrame):
     """One photo in the compare row: large image, stats, verdict buttons."""
 
-    def __init__(self, photo: Photo, is_best: bool, image_px: int, parent=None):
+    def __init__(self, photo: Photo, is_best: bool, image_px: int, reason: str = "", parent=None):
         super().__init__(parent)
         self.photo = photo
         self._image_px = image_px
@@ -90,6 +91,11 @@ class _PhotoPanel(QFrame):
             " color: #4CAF50;" if is_best else ""))
         head.setAlignment(Qt.AlignCenter)
         layout.addWidget(head)
+
+        if reason:
+            why = QLabel(reason)
+            why.setAlignment(Qt.AlignCenter)
+            layout.addWidget(why)
 
         stats = [f"Quality {_rating(photo.quality_score)}/100",
                  _fmt_size(photo.file_size),
@@ -171,7 +177,7 @@ class CompareDialog(QDialog):
     """
 
     def __init__(self, photos: list[Photo], parent=None, image_px: int | None = None,
-                 note: str = ""):
+                 note: str = "", reasons: dict[str, str] | None = None):
         super().__init__(parent)
         self.setWindowTitle("Compare photos")
         screen = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
@@ -203,7 +209,8 @@ class CompareDialog(QDialog):
         row = QHBoxLayout(row_widget)
         self._panels = []
         for p in photos:
-            panel = _PhotoPanel(p, is_best=(p.id == best_id), image_px=image_px)
+            panel = _PhotoPanel(p, is_best=(p.id == best_id), image_px=image_px,
+                                reason=(reasons or {}).get(p.id, ""))
             self._panels.append(panel)
             row.addWidget(panel)
         scroll.setWidget(row_widget)
@@ -227,7 +234,18 @@ class CompareDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.accept)
         buttons.accepted.connect(self.accept)
-        layout.addWidget(buttons)
+        self._faces_check = QCheckBox("Show the faces PhotoBrain found")
+        self._faces_check.setToolTip("Green: fine. Red: a problem, named under the box. Gray: a passer-by.")
+        self._faces_check.setVisible(any(p.faces for p in photos))
+        self._faces_check.toggled.connect(self._show_faces)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self._faces_check)
+        bottom.addWidget(buttons, 1)
+        layout.addLayout(bottom)
+
+    def _show_faces(self, on: bool):
+        for panel in self._panels:
+            panel.view.set_marks(face_marks(panel.photo) if on else [])
 
     def _mirror_view(self, source, relative_zoom: float, cx: float, cy: float):
         for panel in self._panels:

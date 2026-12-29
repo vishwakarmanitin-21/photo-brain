@@ -33,7 +33,7 @@ class VerdictBadgeTests(unittest.TestCase):
         self.assertEqual("K", w._verdict_badge.text())
         w.update_verdict(Verdict.DELETE)
         self.assertEqual("D", w._verdict_badge.text())
-        self.assertEqual("DELETE", w._verdict_badge.toolTip())
+        self.assertEqual("Recycle Bin", w._verdict_badge.toolTip())
 
 
 class GridNavigationTests(unittest.TestCase):

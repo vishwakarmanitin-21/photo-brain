@@ -55,21 +55,28 @@ def frame_sharpness(gray) -> float:
     return float(np.percentile(areas, _SHARPEST_PERCENTILE)) * (_REF_CONTRAST_STD / std) ** 2
 
 
+def one_face_sharpness(gray, box) -> float:
+    """Sharpness of one face, 0.0 if it is too small or flat to judge. `box` needs
+    x, y, width and height in pixels of `gray`."""
+    face = gray[max(0, int(box.y)):int(box.y + box.height),
+                max(0, int(box.x)):int(box.x + box.width)]
+    if min(face.shape[:2]) < _GRID:
+        return 0.0
+    std = float(face.std())
+    if std < _MIN_CONTRAST_STD:
+        return 0.0
+    height = max(1, round(_FACE_SIZE * face.shape[0] / face.shape[1]))
+    return float(_detail(face, (_FACE_SIZE, height)).var()) * (_REF_CONTRAST_STD / std) ** 2
+
+
+def average_face_sharpness(boxes, values) -> float:
+    """The faces' sharpness together, larger ones counting for more. Faces that
+    could not be judged (0.0) are left out."""
+    judged = [(box.width * box.height, value) for box, value in zip(boxes, values) if value > 0.0]
+    weights = sum(area for area, _ in judged)
+    return sum(area * value for area, value in judged) / weights if weights else 0.0
+
+
 def face_sharpness(gray, boxes) -> float:
-    """Sharpness of the given faces, larger ones counting for more. 0.0 if none
-    can be judged. `boxes` need x, y, width and height in pixels of `gray`."""
-    total = weights = 0.0
-    for box in boxes:
-        face = gray[max(0, int(box.y)):int(box.y + box.height),
-                    max(0, int(box.x)):int(box.x + box.width)]
-        if min(face.shape[:2]) < _GRID:
-            continue
-        std = float(face.std())
-        if std < _MIN_CONTRAST_STD:
-            continue
-        height = max(1, round(_FACE_SIZE * face.shape[0] / face.shape[1]))
-        sharp = float(_detail(face, (_FACE_SIZE, height)).var()) * (_REF_CONTRAST_STD / std) ** 2
-        area = box.width * box.height
-        total += sharp * area
-        weights += area
-    return total / weights if weights else 0.0
+    """Sharpness of the given faces together. 0.0 if none can be judged."""
+    return average_face_sharpness(boxes, [one_face_sharpness(gray, box) for box in boxes])

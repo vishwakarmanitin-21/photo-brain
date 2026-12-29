@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
 from app.core.models import Photo, Verdict
 from app.ui import theme
+from app.ui.face_marks import face_marks
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import WHEEL_STEP, ZoomPanView
 
@@ -34,7 +35,7 @@ PREFETCH = (1, -1, 2)
 
 VIEWER_HELP = ("←/→ previous/next  ·  K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  "
                "Space or double-click: fit ↔ 100%  ·  wheel or +/−: zoom  ·  drag: pan  ·  "
-               "O: open in Windows  ·  Esc: back to the grid")
+               "F: show faces  ·  O: open in Windows  ·  Esc: back to the grid")
 
 
 class _Loaded(QObject):
@@ -57,7 +58,7 @@ class _Load(QRunnable):
 
 class PhotoViewer(QDialog):
     def __init__(self, photos: list[Photo], start_index: int = 0,
-                 on_verdict=None, on_undo=None, parent=None):
+                 on_verdict=None, on_undo=None, parent=None, reason_for=None):
         super().__init__(parent)
         self.setWindowTitle("PhotoBrain — photo")
         self.setWindowFlags(self.windowFlags() | Qt.Window | Qt.WindowMaximizeButtonHint)
@@ -65,6 +66,8 @@ class PhotoViewer(QDialog):
         self._index = max(0, min(start_index, len(photos) - 1))
         self._on_verdict = on_verdict
         self._on_undo = on_undo
+        self._reason_for = reason_for or (lambda photo: "")
+        self._faces_shown = False
         self._screen_images: OrderedDict[str, QImage] = OrderedDict()
         self._natural: dict[str, QSize] = {}
         self._pending: set[tuple[str, str]] = set()
@@ -140,8 +143,16 @@ class PhotoViewer(QDialog):
             self._request(self.current_photo(), "full")
 
     # ── display ──
+    def _toggle_faces(self):
+        self._faces_shown = not self._faces_shown
+        self._mark_faces()
+
+    def _mark_faces(self):
+        self._view.set_marks(face_marks(self.current_photo()) if self._faces_shown else [])
+
     def _show_current(self):
         photo = self.current_photo()
+        self._mark_faces()
         cached = self._screen_images.get(photo.id)
         if cached is not None and not cached.isNull():
             self._view.set_image(cached, self._natural_size(photo))
@@ -162,7 +173,8 @@ class PhotoViewer(QDialog):
         self._title.setText(f"{self._index + 1} of {len(self._photos)}   ·   {photo.filename}"
                             f"   ·   Quality {quality}/100")
         color = _VERDICT_COLOR[photo.verdict]
-        self._verdict.setText(theme.VERDICT_LABEL[photo.verdict])
+        reason = self._reason_for(photo)
+        self._verdict.setText(theme.VERDICT_LABEL[photo.verdict] + (f": {reason}" if reason else ""))
         self._verdict.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {color};")
         self._update_zoom_label()
 
@@ -213,6 +225,8 @@ class PhotoViewer(QDialog):
             self._view.fit()
         elif key == Qt.Key_1:
             self._view.actual_size()
+        elif key == Qt.Key_F:
+            self._toggle_faces()
         elif key == Qt.Key_O:
             path = self.current_photo().filepath
             if os.path.isfile(path):

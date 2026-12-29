@@ -90,7 +90,7 @@ class FinalCheckTests(unittest.TestCase):
         view._toggle(["close"])
         view._choose_amount(Amount.MORE)
         view.undo_last_change()
-        self.assertEqual(view._suggestions()["close"].verdict, self.photos["close"].verdict)
+        self.assertEqual(view.suggestions()["close"].verdict, self.photos["close"].verdict)
 
     def test_amount_keeps_the_users_own_choices(self):
         view = self._view()

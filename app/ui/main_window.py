@@ -441,7 +441,8 @@ class MainWindow(QMainWindow):
         # load from photo.thumb_path, or they would flash up first.
         self._prune_caches(all_photos)
 
-        self.review_view.load_data(clusters, cluster_photos, has_undo, events=events)
+        self.review_view.load_data(clusters, cluster_photos, has_undo, events=events,
+                                   suggestions=self.final_check_view.suggestions())
         if prev_state:
             self.review_view.apply_view_state(prev_state)
         self._decision_view = self.review_view

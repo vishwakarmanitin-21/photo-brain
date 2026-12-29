@@ -20,7 +20,9 @@ from PySide6.QtGui import (
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
 from app.core.scoring import is_low_quality
 from app.ui.dialogs import ShortcutsHelpDialog, run_with_progress
+from app.core.auto_shortlist import Suggestion, explain
 from app.ui.compare_dialog import CompareDialog
+from app.ui.theme import VERDICT_LABEL
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.wrap_layout import WrapLayout
 from app.ui.image_loading import load_bounded_pixmap  # shared, upright, any format
@@ -483,15 +485,18 @@ class ThumbnailWidget(QFrame):
     open_requested = Signal(str)   # photo_id — double-click: view full size (FEAT-07)
     unhovered = Signal()
 
-    def __init__(self, photo: Photo, parent=None, is_best: bool = False):
+    def __init__(self, photo: Photo, parent=None, is_best: bool = False,
+                 suggestion: Suggestion | None = None):
         super().__init__(parent)
         self.photo = photo
-        self._is_best = is_best
+        self._suggestion = suggestion
+        # A star on a photo that is set aside for a better one would contradict it.
+        self._is_best = is_best and (suggestion is None or suggestion.verdict == Verdict.KEEP)
         self._selected = False
         self._hover_active = False
         self._display_size = BASE_THUMB_SIZE
         self._source_pixmap = QPixmap()
-        self.setFixedSize(BASE_THUMB_SIZE + 16, BASE_THUMB_SIZE + 100)
+        self.setFixedSize(BASE_THUMB_SIZE + 16, BASE_THUMB_SIZE + 132)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)  # Enable mouse tracking for hover
         self._build_ui()
@@ -519,6 +524,12 @@ class ThumbnailWidget(QFrame):
         name_label.setAlignment(Qt.AlignCenter)
         name_label.setToolTip(self.photo.filename)
         layout.addWidget(name_label)
+
+        self._reason_label = QLabel(explain(self.photo, self._suggestion))
+        self._reason_label.setStyleSheet("font-size: 10px;")
+        self._reason_label.setAlignment(Qt.AlignCenter)
+        self._reason_label.setVisible(self._suggestion is not None)
+        layout.addWidget(self._reason_label)
 
         # Quality rating + info row
         info_parts = []
@@ -658,7 +669,7 @@ class ThumbnailWidget(QFrame):
         display_size = self._display_size
         pixmap = self._source_pixmap
         if pixmap.isNull():
-            self.setFixedSize(display_size + 16, display_size + 116)
+            self.setFixedSize(display_size + 16, display_size + 132)
             self._image_label.setFixedSize(display_size, display_size)
             return
 
@@ -681,8 +692,8 @@ class ThumbnailWidget(QFrame):
         self._image_label.setText("")
 
         # Adjust widget height to match actual image height + UI chrome
-        # UI chrome = 8px margins + labels + buttons + verdict ≈ 116px
-        self.setFixedSize(display_size + 16, actual_height + 116)
+        # UI chrome = 8px margins + labels + buttons + verdict ≈ 132px
+        self.setFixedSize(display_size + 16, actual_height + 132)
 
     def update_size(self, display_size: int):
         """Resize widget to accommodate new display size."""
@@ -761,12 +772,14 @@ class ThumbnailWidget(QFrame):
         # Corner letter badge — colour-independent verdict cue (UX-12), enlarged.
         letter = VERDICT_BADGE_LETTER.get(verdict, "?")
         self._verdict_badge.setText(letter)
-        self._verdict_badge.setToolTip(verdict.value)
+        self._verdict_badge.setToolTip(VERDICT_LABEL[verdict])
         self._verdict_badge.setStyleSheet(
             f"QLabel {{ background-color: {color}; color: white; "
             f"font-size: 13px; font-weight: bold; border: 2px solid white; "
             f"border-radius: 13px; }}"
         )
+
+        self._reason_label.setText(explain(self.photo, self._suggestion))
 
         # Action buttons double as a live state display.
         self._style_action_button(self._keep_btn, COLOR_KEEP, verdict == Verdict.KEEP)
@@ -1487,7 +1500,7 @@ class ReviewView(QWidget):
         if not photos:
             QMessageBox.information(self, "Compare", note)
             return
-        CompareDialog(photos, self, note=note).exec()
+        CompareDialog(photos, self, note=note, reasons={p.id: self._reason(p) for p in photos}).exec()
         # Reflect any verdicts set in the dialog back into the grid; the
         # emit lets the undo checkpoint record them.
         for p in photos:
@@ -1508,12 +1521,15 @@ class ReviewView(QWidget):
         index = next((i for i, p in enumerate(photos) if p.id == target), 0)
         self._hide_hover_preview()
         viewer = PhotoViewer(photos, index, on_verdict=self._viewer_set_verdict,
-                             on_undo=self._viewer_undo, parent=self)
+                             on_undo=self._viewer_undo, parent=self, reason_for=self._reason)
         viewer.exec()
         # Leave the grid where the user left the viewer.
         last = viewer.current_photo().id
         if last in self._thumb_widgets:
             self._select_photo(last)
+
+    def _reason(self, photo: Photo) -> str:
+        return explain(photo, self._suggestions.get(photo.id))
 
     def _viewer_set_verdict(self, photo: Photo, verdict: Verdict):
         """A decision made in the viewer: same effect, counts and undo step as
@@ -1615,7 +1631,8 @@ class ReviewView(QWidget):
             ).id
 
         for i, photo in enumerate(self._current_photos):
-            widget = ThumbnailWidget(photo, is_best=(photo.id == best_photo_id))
+            widget = ThumbnailWidget(photo, is_best=(photo.id == best_photo_id),
+                                     suggestion=self._suggestions.get(photo.id))
             widget.update_size(display_size)
 
             # Load high-res or cached thumbnail
@@ -1699,7 +1716,9 @@ class ReviewView(QWidget):
         cluster_photos: dict[str, list[Photo]],
         has_undo: bool = False,
         events: list[Event] | None = None,
+        suggestions: dict[str, Suggestion] | None = None,
     ):
+        self._suggestions = suggestions or {}
         self._all_clusters = clusters
         self._cluster_photos = cluster_photos
         self._preview_pixmaps.clear()

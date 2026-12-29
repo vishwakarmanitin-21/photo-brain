@@ -18,7 +18,8 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from app.core.image_io import read_image
-from app.core.sharpness import face_sharpness
+from app.core.models import Face
+from app.core.sharpness import average_face_sharpness, one_face_sharpness
 
 log = logging.getLogger("photobrain.faces")
 
@@ -572,6 +573,37 @@ def _analyze_face(rgb, box: FaceBox, landmarker):
     return result.face_blendshapes[i], matrices[i] if matrices else None
 
 
+def _read_features(rgb, boxes: list[FaceBox]) -> list:
+    """What the landmarker says about each face, None where it could not read one."""
+    landmarker = _get_landmarker()
+    return [_analyze_face(rgb, box, landmarker) for box in boxes]
+
+
+def _combine_readings(readings: list) -> tuple[float, float, float, float]:
+    """(eyes_open, smile, expression_naturalness, head_pose_frontal) over several faces."""
+    read = [r for r in readings if r is not None]
+    if not read:
+        return 0.0, 0.0, 0.0, 0.0
+    return _extract_blendshape_scores(
+        [shapes for shapes, _ in read],
+        [matrix for _, matrix in read if matrix is not None])
+
+
+def _describe_faces(boxes: list[FaceBox], shape, sharpness: dict, readings: dict) -> tuple[Face, ...]:
+    """The record kept of each face. Only main faces have a sharpness and a reading."""
+    h, w = shape[:2]
+    faces = []
+    for box in boxes:
+        eyes = smile = frontal = None
+        if readings.get(box) is not None:
+            eyes, smile, _, frontal = _combine_readings([readings[box]])
+        faces.append(Face(
+            round(box.x / w, 4), round(box.y / h, 4), round(box.width / w, 4), round(box.height / h, 4),
+            main=box in sharpness, sharpness=round(sharpness.get(box, 0.0), 1),
+            eyes_open=eyes, smile=smile, frontal=frontal))
+    return tuple(faces)
+
+
 def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, float, float, float]:
     """Analyze face expressions and head pose.
 
@@ -598,14 +630,7 @@ def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, flo
         if not boxes:
             return 0.0, 0.0, 0.0, 0.0
 
-        landmarker = _get_landmarker()
-        read = [r for r in (_analyze_face(rgb, b, landmarker) for b in _primary_faces(boxes))
-                if r is not None]
-        if not read:
-            return 0.0, 0.0, 0.0, 0.0
-        return _extract_blendshape_scores(
-            [shapes for shapes, _ in read],
-            [matrix for _, matrix in read if matrix is not None])
+        return _combine_readings(_read_features(rgb, _primary_faces(boxes)))
 
     except Exception as e:
         log.warning("Expression analysis failed for %s: %s", filepath, e)
@@ -633,6 +658,7 @@ def analyze_photo(filepath: str) -> dict:
         "expression_naturalness": 0.0,
         "head_pose_frontal": 0.0,
         "face_sharpness": 0.0,
+        "faces": (),
     }
     img = read_image(filepath)
     if img is None or img.shape[0] == 0 or img.shape[1] == 0:
@@ -650,13 +676,22 @@ def analyze_photo(filepath: str) -> dict:
     result["face_distance"] = dist
     result["subject_isolation"] = isolation
     if face_count > 0:
-        eyes, smile, natural, frontal = analyze_expressions(filepath, rgb=rgb, boxes=boxes)
-        result["eyes_open"] = eyes
-        result["smile"] = smile
-        result["expression_naturalness"] = natural
-        result["head_pose_frontal"] = frontal
-        result["face_sharpness"] = face_sharpness(
-            cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _primary_faces(boxes))
+        main = _primary_faces(boxes)
+        readings = []
+        try:
+            readings = _read_features(rgb, main)
+            eyes, smile, natural, frontal = _combine_readings(readings)
+            result["eyes_open"] = eyes
+            result["smile"] = smile
+            result["expression_naturalness"] = natural
+            result["head_pose_frontal"] = frontal
+        except Exception as e:
+            log.warning("Expression analysis failed for %s: %s", filepath, e)
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        sharpness = [one_face_sharpness(gray, box) for box in main]
+        result["face_sharpness"] = average_face_sharpness(main, sharpness)
+        result["faces"] = _describe_faces(
+            boxes, rgb.shape, dict(zip(main, sharpness)), dict(zip(main, readings)))
     return result
 
 

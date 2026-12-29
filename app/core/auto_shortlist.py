@@ -14,7 +14,7 @@ from enum import Enum
 from typing import Iterable, Optional
 
 from app.core.hashing import hamming_distance
-from app.core.models import Photo, Verdict
+from app.core.models import Face, Photo, Verdict
 from app.core.scoring import is_low_quality
 
 
@@ -48,6 +48,11 @@ _RULES = {
 # On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
 _SOFT_FACE = 20.0
 _SHUT_EYES = 0.35
+# One face's eyes can only be read when it faces the camera. Of 68 event faces with a
+# low eye reading, those turned this far to it and below this reading had their eyes
+# closed or down almost every time; side-on ones mostly had them open.
+_FACING = 0.5
+_CLOSED_EYES = 0.5
 _EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
 
 # A shot this close to the one it lost to was nearly a coin toss.
@@ -72,9 +77,35 @@ def find_fault(photo: Photo) -> Optional[str]:
         return "Blurry"
     if photo.face_count > 0 and 0.0 < photo.face_sharpness < _SOFT_FACE:
         return "Faces blurred"
-    if 0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES:
+    if (0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES
+            and (not photo.faces or any(_eyes_closed(face) for face in photo.faces))):
         return "Eyes closed"
     return None
+
+
+def _eyes_closed(face: Face) -> bool:
+    return (face.eyes_open is not None and face.eyes_open < _CLOSED_EYES
+            and (face.frontal or 0.0) >= _FACING)
+
+
+def find_face_problem(face: Face) -> Optional[str]:
+    """What is wrong with one main face, in the user's words, or None."""
+    if not face.main:
+        return None
+    if 0.0 < face.sharpness < _SOFT_FACE:
+        return "not sharp"
+    if face.eyes_open is None:
+        return "not clearly visible"
+    if _eyes_closed(face):
+        return "eyes closed or down"
+    return None
+
+
+def explain(photo: Photo, suggestion: Optional[Suggestion]) -> str:
+    """Why a photo is kept or set aside, in the user's words."""
+    if photo.user_override or (suggestion and photo.verdict != suggestion.verdict):
+        return "Your choice"
+    return suggestion.reason if suggestion else ""
 
 
 def _taken_at(photo: Photo) -> Optional[float]:

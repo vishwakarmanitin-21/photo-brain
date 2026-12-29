@@ -31,6 +31,20 @@ class SessionStatus(Enum):
     APPLIED = "APPLIED"
 
 
+@dataclass(frozen=True)
+class Face:
+    """One face in a photo. Its position is in fractions of the upright picture."""
+    x: float
+    y: float
+    width: float
+    height: float
+    main: bool = False                  # a subject of the photo, not a passer-by
+    sharpness: float = 0.0              # 0 = not measured
+    eyes_open: Optional[float] = None   # None = its features could not be read
+    smile: Optional[float] = None
+    frontal: Optional[float] = None
+
+
 @dataclass
 class Photo:
     id: str
@@ -57,6 +71,7 @@ class Photo:
     expression_naturalness: float = 0.0
     head_pose_frontal: float = 0.0
     face_sharpness: float = 0.0     # focus on the main faces; 0 = not measured
+    faces: tuple[Face, ...] = ()    # each face on its own, most certain first
     exif_datetime: Optional[str] = None
     event_id: Optional[str] = None
 

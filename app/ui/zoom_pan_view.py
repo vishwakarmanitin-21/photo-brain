@@ -11,12 +11,22 @@ So a quick screen-sized preview can be swapped for the full-resolution
 decode without the view jumping, and two panels can be linked by sharing
 (zoom relative to fit, centre) even if their photos differ in size.
 """
+from dataclasses import dataclass
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 MAX_ZOOM = 8.0          # 800% of original pixels
 WHEEL_STEP = 1.25       # zoom factor per mouse-wheel notch
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A box drawn over the photo; `area` is in fractions of it."""
+    area: QRectF
+    color: str
+    text: str = ""
 
 
 class ZoomPanView(QWidget):
@@ -39,6 +49,7 @@ class ZoomPanView(QWidget):
         self._drag_from = None
         self._asked_full_res = False
         self._message = "Loading…"
+        self._marks: list[Mark] = []
 
     # ── content ──
     def set_message(self, text: str):
@@ -59,6 +70,11 @@ class ZoomPanView(QWidget):
             self._zoom, self._cx, self._cy = 0.0, 0.5, 0.5
             self._asked_full_res = False
         self._message = ""
+        self.update()
+
+    def set_marks(self, marks: list[Mark]):
+        """Draw boxes over the photo. The picture itself is never touched."""
+        self._marks = list(marks)
         self.update()
 
     def has_image(self) -> bool:
@@ -185,7 +201,23 @@ class ZoomPanView(QWidget):
             painter.drawText(self.rect(), Qt.AlignCenter, self._message)
             return
         painter.setRenderHint(QPainter.SmoothPixmapTransform, self.zoom() < 2.0)
-        painter.drawPixmap(self._target_rect(), self._pixmap, QRectF(self._pixmap.rect()))
+        photo = self._target_rect()
+        painter.drawPixmap(photo, self._pixmap, QRectF(self._pixmap.rect()))
+        for mark in self._marks:
+            self._draw_mark(painter, photo, mark)
+
+    def _draw_mark(self, painter: QPainter, photo: QRectF, mark: Mark):
+        box = QRectF(photo.x() + mark.area.x() * photo.width(), photo.y() + mark.area.y() * photo.height(),
+                     mark.area.width() * photo.width(), mark.area.height() * photo.height())
+        painter.setPen(QPen(QColor(mark.color), 2))
+        painter.drawRect(box)
+        if mark.text:
+            text = painter.fontMetrics().boundingRect(mark.text).adjusted(-4, -2, 4, 2)
+            left = max(0.0, min(box.left(), self.width() - text.width()))
+            label = QRectF(left, box.bottom() + 2, text.width(), text.height())
+            painter.fillRect(label, QColor(mark.color))
+            painter.setPen(QColor("white"))
+            painter.drawText(label, Qt.AlignCenter, mark.text)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

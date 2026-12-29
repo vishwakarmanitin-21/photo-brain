@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, suggest
+from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, explain, suggest
 from app.core.models import Cluster, Photo, Verdict
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
@@ -213,7 +213,7 @@ class FinalCheckView(theme.ThemedWidget):
         if not same_folder:
             self._tab = CHECK
         self._grid.forget_pictures()
-        apply_suggestions(self._pending, self._suggestions())
+        apply_suggestions(self._pending, self.suggestions())
 
         moving = any(p.verdict != Verdict.REVIEW for p in self._pending)
         if can_undo and not moving:
@@ -259,21 +259,18 @@ class FinalCheckView(theme.ThemedWidget):
         self._grid.picture_changed(photo_id)
 
     # ── what is shown ──
-    def _suggestions(self) -> dict[str, Suggestion]:
+    def suggestions(self) -> dict[str, Suggestion]:
         return self._by_amount.get(self._amount, {})
 
     def _reason(self, photo: Photo) -> str:
-        suggestion = self._suggestions().get(photo.id)
-        if photo.user_override:
-            return "Your choice"
-        return suggestion.reason if suggestion else ""
+        return explain(photo, self.suggestions().get(photo.id))
 
     def _in_tab(self, tab: str) -> list[Photo]:
         if tab == KEEPING:
             return [p for p in self._pending if p.verdict == Verdict.KEEP]
         if tab == ASIDE:
             return [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)]
-        suggestions = self._suggestions()
+        suggestions = self.suggestions()
         return [p for p in self._pending if not p.user_override and suggestions[p.id].check]
 
     def _beside_kept(self, photos: list[Photo]) -> list[Photo]:
@@ -340,7 +337,7 @@ class FinalCheckView(theme.ThemedWidget):
         return ids[0] if ids else ""
 
     def _better(self, photo_id: str) -> Optional[Photo]:
-        suggestion = self._suggestions().get(photo_id)
+        suggestion = self.suggestions().get(photo_id)
         return self._by_id.get(suggestion.better_photo_id) if suggestion and suggestion.better_photo_id else None
 
     # ── changing decisions ──
@@ -348,7 +345,7 @@ class FinalCheckView(theme.ThemedWidget):
         if amount == self._amount:
             return
         self._amount = amount
-        apply_suggestions(self._pending, self._suggestions())
+        apply_suggestions(self._pending, self.suggestions())
         self._show_tab(self._tab)
         self.amount_changed.emit(amount.value)
         self.review_state_changed.emit()
@@ -378,7 +375,7 @@ class FinalCheckView(theme.ThemedWidget):
         if not self._undo:
             return
         before = self._undo.pop()
-        suggestions = self._suggestions()
+        suggestions = self.suggestions()
         for photo_id, (verdict, override) in before.items():
             photo = self._by_id[photo_id]
             # The amount may have been changed since: an undecided photo follows it.
@@ -399,7 +396,7 @@ class FinalCheckView(theme.ThemedWidget):
         if start is None:
             return
         viewer = PhotoViewer(photos, start, on_verdict=lambda photo, verdict: self._decide([photo.id], verdict),
-                             on_undo=self.undo_last_change, parent=self)
+                             on_undo=self.undo_last_change, parent=self, reason_for=self._reason)
         viewer.exec()
         self._grid.select(viewer.current_photo().id)
 
@@ -409,5 +406,5 @@ class FinalCheckView(theme.ThemedWidget):
             return
         pair = [better, self._by_id[photo_id]]
         before = {p.id: (p.verdict, p.user_override) for p in pair}
-        CompareDialog(pair, self).exec()
+        CompareDialog(pair, self, reasons={p.id: self._reason(p) for p in pair}).exec()
         self._remember(before)

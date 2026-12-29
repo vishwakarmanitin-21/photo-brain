@@ -252,7 +252,7 @@ def detect_and_analyze_faces(
                     "face_distance": "none", "subject_isolation": 0.0,
                     "eyes_open": 0.0, "smile": 0.0,
                     "expression_naturalness": 0.0, "head_pose_frontal": 0.0,
-                    "face_sharpness": 0.0,
+                    "face_sharpness": 0.0, "faces": (),
                 }
 
             fd = FaceDistance(r["face_distance"])
@@ -267,6 +267,7 @@ def detect_and_analyze_faces(
                 p.expression_naturalness = r["expression_naturalness"]
                 p.head_pose_frontal = r["head_pose_frontal"]
                 p.face_sharpness = r.get("face_sharpness", 0.0)
+                p.faces = r.get("faces", ())
                 p.quality_score = rescore_with_faces(p)
 
             if r["face_count"] > 0:
