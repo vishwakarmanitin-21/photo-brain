@@ -290,6 +290,7 @@ photo-brain/
   assets/
     photobrain.ico              # Application icon
     photobrain_256.png          # 256x256 icon image
+    photobrain.svg              # The same icon for any size (all drawn by scripts/generate_icon.py)
   app/
     main.py                     # QApplication bootstrap
     core/

@@ -1,229 +1,106 @@
-"""Generate PhotoBrain app icon (.ico) — high-resolution with supersampling."""
-from PIL import Image, ImageDraw
-import math
+"""Draw the PhotoBrain icon: a brain whose centre is a camera lens.
+
+Usage:
+    venv\\Scripts\\python scripts\\generate_icon.py
+
+Each size is drawn on its own from shapes, never shrunk from a big picture, and the small ones
+leave out what would only blur: folds, the white ring, the empty margin.
+
+Outputs, in assets/:
+    photobrain.ico       every size Windows asks for
+    photobrain_256.png   for web pages and documents
+    photobrain.svg       the full drawing, for any other size
+"""
+import io
 import os
 
-# Draw at 4x then downscale for crisp anti-aliased results
-RENDER_SIZE = 1024
-ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")      # draws without a screen
+
+from PIL import Image
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
+from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtSvg import QSvgRenderer
+
+ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets")
+ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+SIMPLE_UP_TO = 32       # no lens ring, a bigger lens
+PLAIN_UP_TO = 40        # no folds, no margin
+
+TILE = [(0, "#2F8BFF"), (.55, "#4B57F0"), (1, "#7A2BE8")]
+BRAIN = [(0, "#FFFFFF"), (1, "#DCE4FF")]
+IRIS = [(0, "#5FD0FF"), (.5, "#6A6BFF"), (1, "#FF7FB5")]
+GLASS = [(0, "#1B1F4B"), (1, "#0B0D2A")]
+
+# The left half of the brain on a 1024 grid; the right half is its mirror image.
+LOBES = [(418, 272, 104), (306, 340, 116), (240, 452, 116), (230, 582, 114), (298, 690, 114), (418, 752, 104)]
+CORE = "M300 300 L418 200 L512 200 L512 824 L418 824 L300 700 L200 600 L200 440Z"
+FOLDS = ["M336 214 C320 300 352 344 418 338", "M108 500 C170 452 236 462 268 520", "M330 806 C312 724 344 680 410 684",
+         "M176 700 C196 640 236 622 280 636"]
 
 
-def _radial_gradient(draw, cx, cy, r, color_inner, color_outer, steps=60):
-    """Draw a radial gradient as concentric circles (inner on top)."""
-    for i in range(steps, -1, -1):
-        t = i / steps
-        cr = r * t
-        c = tuple(
-            int(color_inner[j] + (color_outer[j] - color_inner[j]) * t)
-            for j in range(4)
-        )
-        draw.ellipse([cx - cr, cy - cr, cx + cr, cy + cr], fill=c)
+def _gradient(name: str, stops, x1: int, y1: int, x2: int, y2: int) -> str:
+    colours = "".join(f'<stop offset="{at}" stop-color="{colour}"/>' for at, colour in stops)
+    return (f'<linearGradient id="{name}" gradientUnits="userSpaceOnUse" x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}">'
+            f"{colours}</linearGradient>")
 
 
-def draw_icon_hires() -> Image.Image:
-    """Draw the icon at RENDER_SIZE with full detail."""
-    S = RENDER_SIZE
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    cx, cy = S / 2, S / 2
-    margin = S * 0.04
-    r_bg = S / 2 - margin
-
-    # ── Background circle with subtle gradient ──
-    _radial_gradient(
-        draw, cx, cy, r_bg,
-        (30, 140, 235, 255),   # center: bright blue
-        (20, 100, 200, 255),   # edge: deeper blue
-        steps=80,
-    )
-
-    # ── Camera body ──
-    cam_w = r_bg * 1.30
-    cam_h = r_bg * 0.88
-    cam_top = cy - cam_h * 0.40
-    cam_bot = cy + cam_h * 0.54
-    cam_left = cx - cam_w * 0.5
-    cam_right = cx + cam_w * 0.5
-    rr = S * 0.05
-
-    # Shadow under camera
-    shadow_off = S * 0.012
-    draw.rounded_rectangle(
-        [cam_left + shadow_off, cam_top + shadow_off * 2,
-         cam_right + shadow_off, cam_bot + shadow_off * 2],
-        radius=rr,
-        fill=(15, 70, 130, 80),
-    )
-
-    # Camera body (white)
-    draw.rounded_rectangle(
-        [cam_left, cam_top, cam_right, cam_bot],
-        radius=rr,
-        fill=(250, 252, 255, 240),
-    )
-
-    # Subtle top edge highlight
-    draw.rounded_rectangle(
-        [cam_left + 2, cam_top + 2, cam_right - 2, cam_top + cam_h * 0.08],
-        radius=rr * 0.5,
-        fill=(255, 255, 255, 60),
-    )
-
-    # ── Viewfinder hump ──
-    hump_w = cam_w * 0.26
-    hump_h = cam_h * 0.20
-    hump_left = cx - hump_w * 0.35
-    hump_right = cx + hump_w * 0.65
-    hump_top = cam_top - hump_h * 0.85
-    draw.rounded_rectangle(
-        [hump_left, hump_top, hump_right, cam_top + rr * 0.7],
-        radius=rr * 0.6,
-        fill=(240, 243, 248, 240),
-    )
-
-    # ── Lens — outer ring ──
-    lens_cy = (cam_top + cam_bot) / 2 + S * 0.012
-    lens_r = min(cam_w, cam_h) * 0.32
-
-    # Dark bezel
-    draw.ellipse(
-        [cx - lens_r, lens_cy - lens_r, cx + lens_r, lens_cy + lens_r],
-        fill=(35, 35, 55, 255),
-    )
-
-    # Metallic ring
-    ring_r = lens_r * 0.92
-    draw.ellipse(
-        [cx - ring_r, lens_cy - ring_r, cx + ring_r, lens_cy + ring_r],
-        fill=(65, 65, 85, 255),
-    )
-
-    # ── Lens — glass with gradient ──
-    glass_r = lens_r * 0.82
-    _radial_gradient(
-        draw, cx, lens_cy, glass_r,
-        (180, 120, 255, 255),  # center: bright purple
-        (60, 30, 140, 255),    # edge: deep purple
-        steps=50,
-    )
-
-    # Lens flare / reflection (arc highlight)
-    flare_r = glass_r * 0.65
-    flare_off_x = -glass_r * 0.18
-    flare_off_y = -glass_r * 0.18
-    draw.ellipse(
-        [cx + flare_off_x - flare_r, lens_cy + flare_off_y - flare_r,
-         cx + flare_off_x + flare_r, lens_cy + flare_off_y + flare_r],
-        fill=(160, 110, 240, 40),
-    )
-
-    # Bright center dot
-    ctr_r = glass_r * 0.18
-    draw.ellipse(
-        [cx - ctr_r, lens_cy - ctr_r, cx + ctr_r, lens_cy + ctr_r],
-        fill=(220, 190, 255, 200),
-    )
-
-    # Small specular highlight (top-left of lens)
-    spec_r = glass_r * 0.12
-    spec_cx = cx - glass_r * 0.35
-    spec_cy = lens_cy - glass_r * 0.35
-    draw.ellipse(
-        [spec_cx - spec_r, spec_cy - spec_r,
-         spec_cx + spec_r, spec_cy + spec_r],
-        fill=(255, 255, 255, 120),
-    )
-
-    # ── Neural network dots + connections (brain motif) ──
-    num_dots = 10
-    dot_r = S * 0.012
-    orbit_r = lens_r * 1.20
-    dot_positions = []
-
-    for i in range(num_dots):
-        angle = (2 * math.pi / num_dots) * i - math.pi / 2
-        dx = cx + orbit_r * math.cos(angle)
-        dy = lens_cy + orbit_r * math.sin(angle)
-        dot_positions.append((dx, dy))
-
-    # Draw connections (thin lines between adjacent dots)
-    line_w = max(2, int(S * 0.004))
-    for i in range(num_dots):
-        j = (i + 1) % num_dots
-        draw.line(
-            [dot_positions[i], dot_positions[j]],
-            fill=(76, 175, 80, 100),
-            width=line_w,
-        )
-
-    # Draw dots on top
-    for i, (dx, dy) in enumerate(dot_positions):
-        dr = dot_r * (1.0 + 0.25 * (i % 3))
-        # Outer glow
-        draw.ellipse(
-            [dx - dr * 1.6, dy - dr * 1.6, dx + dr * 1.6, dy + dr * 1.6],
-            fill=(76, 175, 80, 50),
-        )
-        # Solid dot
-        draw.ellipse(
-            [dx - dr, dy - dr, dx + dr, dy + dr],
-            fill=(76, 200, 80, 230),
-        )
-
-    # ── Flash (top-right) ──
-    flash_r = S * 0.022
-    flash_cx = cam_right - cam_w * 0.14
-    flash_cy = cam_top + cam_h * 0.14
-    # Glow
-    draw.ellipse(
-        [flash_cx - flash_r * 2.2, flash_cy - flash_r * 2.2,
-         flash_cx + flash_r * 2.2, flash_cy + flash_r * 2.2],
-        fill=(255, 235, 59, 50),
-    )
-    draw.ellipse(
-        [flash_cx - flash_r, flash_cy - flash_r,
-         flash_cx + flash_r, flash_cy + flash_r],
-        fill=(255, 235, 59, 250),
-    )
-
-    # ── Shutter button (small circle on top of camera) ──
-    shut_r = S * 0.018
-    shut_cx = cam_right - cam_w * 0.30
-    shut_cy = cam_top - S * 0.006
-    draw.ellipse(
-        [shut_cx - shut_r, shut_cy - shut_r,
-         shut_cx + shut_r, shut_cy + shut_r],
-        fill=(200, 210, 220, 200),
-    )
-
-    return img
+def _circle(r: float, fill: str, x: float = 512, y: float = 512) -> str:
+    return f'<circle cx="{x:g}" cy="{y:g}" r="{r:g}" fill="{fill}"/>'
 
 
-def main():
-    out_dir = os.path.join(os.path.dirname(__file__), "..", "assets")
-    os.makedirs(out_dir, exist_ok=True)
+def icon_svg(size: int = 256) -> str:
+    """The drawing that suits an icon of `size` pixels."""
+    simple, plain = size <= SIMPLE_UP_TO, size <= PLAIN_UP_TO
+    margin, corner = (0, 216) if plain else (24, 224)
+    near, far = margin, 1024 - margin
+    # "tile" is mirrored as well, so that a fold in the right half shows the tile colour behind it.
+    defs = (_gradient("tile", TILE, near, near, far, far) + _gradient("elit", TILE, far, near, near, far)
+            + _gradient("brain", BRAIN, 0, 170, 0, 860) + _gradient("iris", IRIS, 420, 420, 604, 604)
+            + _gradient("glass", GLASS, 400, 400, 624, 624))
 
-    # Render at high resolution
-    hires = draw_icon_hires()
+    def half(tile: str) -> str:
+        shape = "".join(_circle(r, "url(#brain)", x, y) for x, y, r in LOBES) + f'<path d="{CORE}" fill="url(#brain)"/>'
+        folds = "" if plain else "".join(
+            f'<path d="{d}" fill="none" stroke="url(#{tile})" stroke-width="28" stroke-linecap="round"/>' for d in FOLDS)
+        return shape + folds
 
-    # Save from the LARGEST size as the base so Pillow embeds every requested
-    # resolution. Saving from the smallest (16px) made Pillow drop all larger
-    # sizes, leaving a 16px-only icon that Windows upscaled (blurry shortcuts).
-    base = hires.resize((max(ICO_SIZES), max(ICO_SIZES)), Image.LANCZOS)
+    gap = 2 * 1024 / size if plain else 36      # two whole pixels, or the split between the halves blurs
+    brain = (f'<g>{half("tile")}</g><g transform="translate(1024 0) scale(-1 1)">{half("elit")}</g>'
+             f'<rect x="{512 - gap / 2:g}" y="140" width="{gap:g}" height="744" fill="url(#tile)"/>')
+    if simple:
+        lens = _circle(212, "url(#glass)") + _circle(136, "url(#iris)") + _circle(56, "#fff", 446, 446)
+    else:
+        lens = (_circle(200, "url(#tile)") + _circle(168, "#fff") + _circle(134, "url(#glass)") + _circle(100, "url(#iris)")
+                + _circle(50, "url(#glass)") + _circle(27, "#fff", 463, 463))
+    side = far - near
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>{defs}</defs>'
+            f'<rect x="{near}" y="{near}" width="{side}" height="{side}" rx="{corner}" fill="url(#tile)"/>{brain}{lens}</svg>')
 
-    ico_path = os.path.join(out_dir, "photobrain.ico")
-    base.save(
-        ico_path,
-        format="ICO",
-        sizes=[(s, s) for s in ICO_SIZES],
-    )
-    print(f"Icon saved to {ico_path}")
 
-    # Save 256px PNG for reference
-    png_path = os.path.join(out_dir, "photobrain_256.png")
-    base.save(png_path)
-    print(f"PNG saved to {png_path}")
+def draw_icon(size: int) -> Image.Image:
+    image = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    QSvgRenderer(QByteArray(icon_svg(size).encode())).render(painter, QRectF(0, 0, size, size))
+    painter.end()
+    buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    return Image.open(io.BytesIO(bytes(buffer.data()))).convert("RGBA")
+
+
+def main() -> None:
+    app = QGuiApplication.instance() or QGuiApplication([])
+    pictures = [draw_icon(size) for size in ICO_SIZES]
+    # Pillow shrinks the largest for any size it isn't given, so give it all of them.
+    pictures[-1].save(os.path.join(ASSETS, "photobrain.ico"), format="ICO",
+                      sizes=[(size, size) for size in ICO_SIZES], append_images=pictures[:-1])
+    pictures[-1].save(os.path.join(ASSETS, "photobrain_256.png"))
+    with open(os.path.join(ASSETS, "photobrain.svg"), "w", encoding="utf-8", newline="\n") as file:
+        file.write(icon_svg() + "\n")
+    print(f"Icon drawn in {len(ICO_SIZES)} sizes, in {ASSETS}")
+    del app
 
 
 if __name__ == "__main__":
