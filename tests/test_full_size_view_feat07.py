@@ -218,7 +218,7 @@ class ReviewIntegrationTests(unittest.TestCase):
             before = rv._zoom_slider.value()
             ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
                              Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False)
-            QApplication.sendEvent(rv._scroll.viewport(), ev)
+            QApplication.sendEvent(rv._grid.viewport(), ev)
             self.assertGreater(rv._zoom_slider.value(), before)
 
     def test_space_in_the_search_box_types_instead_of_opening(self):

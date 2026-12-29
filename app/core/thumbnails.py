@@ -156,6 +156,8 @@ class PreviewCache:
             os.replace(temp_path, dest)
             return dest
         except Exception as error:
+            if os.path.isfile(dest):
+                return dest     # another loader finished the same picture first
             log.warning("Preview failed for %s: %s", photo.filepath, error)
             return None
         finally:

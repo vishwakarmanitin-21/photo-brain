@@ -44,7 +44,7 @@ class HiDpiTests(unittest.TestCase):
         shown = handed[-1]
         self.assertEqual(1.5, shown.devicePixelRatio())
         self.assertEqual(270, shown.width())                  # 180 pt x 1.5 = 270 px
-        self.assertEqual((180, 135), (w._image_label.width(), w._image_label.height()))
+        self.assertEqual((180, 180), (w._image_label.width(), w._image_label.height()))
 
     def test_tile_at_100_percent_is_unchanged(self):
         w = ThumbnailWidget(_p())
@@ -91,7 +91,7 @@ class HiDpiTests(unittest.TestCase):
         rv.previews_requested.connect(lambda photos, step: requested.append(step))
         with patch.object(ReviewView, "devicePixelRatioF", return_value=1.25):
             rv._current_display_size = 500                   # 625 px needed
-            rv._rebuild_grid_with_zoom()
+            rv._request_previews()
             self.assertEqual([800], requested)
             rv.on_preview_ready("p", 800, _source(800, 600).toImage())
         self.assertIn("p", rv._preview_pixmaps)

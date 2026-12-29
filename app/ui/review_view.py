@@ -6,12 +6,12 @@ from collections import OrderedDict
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QListWidget,
-    QListWidgetItem, QScrollArea, QGridLayout, QLabel, QFrame,
+    QListWidgetItem, QLabel, QFrame,
     QPushButton, QSizePolicy, QComboBox, QApplication, QSlider, QCheckBox,
     QLineEdit, QMessageBox, QFileDialog,
 )
 from PySide6.QtCore import (
-    Signal, Qt, Slot, QPoint, QTimer, QObject, QEvent,
+    Signal, Qt, Slot, QPoint, QSize, QTimer, QObject, QEvent,
 )
 from PySide6.QtGui import (
     QPixmap, QKeySequence, QColor, QShortcut, QCursor,
@@ -23,6 +23,7 @@ from app.ui.dialogs import ShortcutsHelpDialog, run_with_progress
 from app.core.auto_shortlist import Suggestion, explain
 from app.ui.compare_dialog import CompareDialog
 from app.ui.theme import VERDICT_LABEL
+from app.ui.tile_area import TileArea
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.wrap_layout import WrapLayout
 from app.ui.image_loading import load_bounded_pixmap  # shared, upright, any format
@@ -51,19 +52,6 @@ REVIEW_SHORTCUTS = [
     ("Ctrl+Enter", "Apply all changes"),
     ("F1 / ?", "Show this shortcuts list"),
 ]
-
-
-class _ResizeWatcher(QObject):
-    """Calls `callback` whenever the watched widget is resized."""
-
-    def __init__(self, callback, parent=None):
-        super().__init__(parent)
-        self._callback = callback
-
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Resize:
-            self._callback()
-        return False
 
 
 class _CtrlWheelZoom(QObject):
@@ -297,21 +285,18 @@ VIEW_GROUPS = "Groups"
 VIEW_ALL = "All photos (ranked)"
 VIEW_OPTIONS = [VIEW_GROUPS, VIEW_ALL]
 
-# Safety cap: the flat all-photos grid renders at most this many widgets at
-# once (real batches are a few hundred photos; this only bites pathological
-# libraries). When it bites, the lowest-quality tail is what's dropped from
-# the grid — it is still counted and still swept by batch actions.
-MAX_FLAT_GRID = 600
 
 # Search waits for a pause in typing before filtering: each filter pass
-# rebuilds the group list and the grid, so filtering per keystroke made
-# typing stall (PERF-07).
+# rebuilds the group list, so filtering per keystroke made typing stall
+# (PERF-07).
 SEARCH_DEBOUNCE_MS = 250
 
 # Decoded 200 px thumbnails kept in memory, so switching groups, filters or
 # zooming back out re-uses them instead of re-reading every file from disk.
-# ~120 KB each; 1,000 covers a full 600-tile flat view with room to spare.
+# ~120 KB each.
 THUMB_MEMORY_CACHE = 1000
+# Sharp pictures kept in memory when zoomed in, in bytes.
+PREVIEW_MEMORY = 400_000_000
 
 # Compare shows photos side by side at a size where focus and eyes can be
 # judged; past this many they are too small to compare and slow to open.
@@ -476,6 +461,11 @@ class HoverPreviewWidget(QWidget):
         self.hide()
 
 
+def card_size(display_size: int) -> QSize:
+    """A card holds a square for the picture; the rest is text and buttons."""
+    return QSize(display_size + 16, display_size + 132)
+
+
 class ThumbnailWidget(QFrame):
     """Single photo thumbnail with verdict indicator and selection."""
 
@@ -496,7 +486,7 @@ class ThumbnailWidget(QFrame):
         self._hover_active = False
         self._display_size = BASE_THUMB_SIZE
         self._source_pixmap = QPixmap()
-        self.setFixedSize(BASE_THUMB_SIZE + 16, BASE_THUMB_SIZE + 132)
+        self.setFixedSize(card_size(BASE_THUMB_SIZE))
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)  # Enable mouse tracking for hover
         self._build_ui()
@@ -668,9 +658,10 @@ class ThumbnailWidget(QFrame):
         """Rescale the already-decoded pixmap without touching disk."""
         display_size = self._display_size
         pixmap = self._source_pixmap
+        # One size for every photo, loaded or not, so nothing jumps (UX-25).
+        self.setFixedSize(card_size(display_size))
+        self._image_label.setFixedSize(display_size, display_size)
         if pixmap.isNull():
-            self.setFixedSize(display_size + 16, display_size + 132)
-            self._image_label.setFixedSize(display_size, display_size)
             return
 
         # Scale to SCREEN pixels and tag the pixmap with the display's scale
@@ -684,16 +675,8 @@ class ThumbnailWidget(QFrame):
         )
         scaled.setDevicePixelRatio(ratio)
 
-        # Set the image label to the actual scaled size (not square), in points
-        actual_width = math.ceil(scaled.width() / ratio)
-        actual_height = math.ceil(scaled.height() / ratio)
-        self._image_label.setFixedSize(actual_width, actual_height)
         self._image_label.setPixmap(scaled)
         self._image_label.setText("")
-
-        # Adjust widget height to match actual image height + UI chrome
-        # UI chrome = 8px margins + labels + buttons + verdict ≈ 132px
-        self.setFixedSize(display_size + 16, actual_height + 132)
 
     def update_size(self, display_size: int):
         """Resize widget to accommodate new display size."""
@@ -832,31 +815,36 @@ class ReviewView(QWidget):
         self._cluster_photos: dict[str, list[Photo]] = {}
         self._events: list[Event] = []
         self._event_photos: dict[str, set[str]] = {}  # event_id -> set of photo_ids
-        self._thumb_widgets: dict[str, ThumbnailWidget] = {}
         self._current_cluster_idx = -1
         self._selected_photo_id: str | None = None   # anchor / primary
         self._selected_ids: set[str] = set()          # full multi-selection
         self._thumb_memory: OrderedDict[str, QPixmap] = OrderedDict()  # PERF-07 LRU
-        # Columns the grid is actually laid out in right now. Up/Down moves by
-        # this, not by what *would* fit, so it can never disagree with what
-        # the user sees (UX-23).
-        self._laid_out_columns = 1
-        self._current_photos: list[Photo] = []  # Current cluster photos
+        self._current_photos: list[Photo] = []  # in the grid, in display order
         # Which photo ids pass the active filters (None = no filter). Kept so
         # the whole-batch view and batch actions share one filtered set.
         self._passing_photo_ids: set[str] | None = None
-        self._flat_total = 0  # total photos in the flat view before render cap
         # Verdict-level undo: shadow of the last-checkpointed (verdict,
         # user_override) per photo, and a stack of prior states to restore.
         self._verdict_shadow: dict[str, tuple] = {}
         self._verdict_undo_stack: list[list[tuple]] = []
         self._current_display_size = BASE_THUMB_SIZE  # Current thumbnail display size
-        self._preview_pixmaps: dict[str, QPixmap] = {}
+        self._preview_pixmaps: OrderedDict[str, QPixmap] = OrderedDict()   # oldest use first
         self._preview_pixmap_size = 0  # preview step the cached previews are at
         self._zoom_debounce = QTimer(self)
         self._zoom_debounce.setSingleShot(True)
         self._zoom_debounce.setInterval(150)
         self._zoom_debounce.timeout.connect(self._apply_zoom_change)
+        # Scrolling asks for sharp pictures once it pauses, not for every row passed.
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(100)
+        self._preview_timer.timeout.connect(self._request_previews)
+        self._photo_of: dict[str, Photo] = {}
+        self._best_photo_id: str | None = None
+        self._grid = TileArea(self._make_tile)
+        # The cards that exist right now: those on screen and one row around them.
+        self._thumb_widgets: dict[str, ThumbnailWidget] = self._grid.tiles
+        self._grid.scrolled.connect(self._on_grid_scrolled)
         self._build_ui()
         self._bind_shortcuts()
         # Record every verdict change as an undo step (single, button, bulk).
@@ -1121,29 +1109,11 @@ class ReviewView(QWidget):
         self._cluster_list.currentRowChanged.connect(self._on_cluster_selected)
         splitter.addWidget(self._cluster_list)
 
-        # Right: Thumbnail scroll area
-        self._scroll = QScrollArea()
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        self._grid_container = QWidget()
-        self._grid_layout = QGridLayout(self._grid_container)
-        # Reflow the grid when the visible area changes width (window resize,
-        # maximise, splitter drag) — debounced so a drag reflows once (UX-23).
-        self._reflow_timer = QTimer(self)
-        self._reflow_timer.setSingleShot(True)
-        self._reflow_timer.setInterval(120)
-        self._reflow_timer.timeout.connect(self._reflow_if_needed)
-        self._resize_watcher = _ResizeWatcher(self._reflow_timer.start, self)
-        self._grid_layout.setSpacing(8)
-        self._grid_layout.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self._scroll.setWidget(self._grid_container)
-        self._scroll.viewport().installEventFilter(self._resize_watcher)
+        # Right: the photos
         self._wheel_zoom = _CtrlWheelZoom(
             lambda steps: self._zoom_in() if steps > 0 else self._zoom_out(), self)
-        self._scroll.viewport().installEventFilter(self._wheel_zoom)
-
-        splitter.addWidget(self._scroll)
+        self._grid.viewport().installEventFilter(self._wheel_zoom)
+        splitter.addWidget(self._grid)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
@@ -1409,11 +1379,6 @@ class ReviewView(QWidget):
         super().showEvent(event)
         # Take focus so the widget-scoped shortcuts are active immediately.
         self.setFocus()
-        # The grid may have been laid out before the window had its real
-        # width. Reflow on the next event-loop turn (once the layout has
-        # settled) instead of 120 ms later — otherwise the grid visibly jumps
-        # from a few columns to many just after opening (UX-23).
-        QTimer.singleShot(0, self._reflow_if_needed)
 
     # ── Zoom helper methods ──────────────────────────────
 
@@ -1426,38 +1391,6 @@ class ReviewView(QWidget):
         cached thumbnail is already sharp enough on this screen."""
         needed = screen_pixels(self, display_size)
         return 0 if needed <= THUMB_CACHE_SIZE else preview_step(needed)
-
-    def _get_grid_columns(self) -> int:
-        """Calculate column count dynamically based on available width and thumb size."""
-        # Get available width from scroll area
-        available_width = self._scroll.viewport().width()
-
-        # Widget width = display_size + 16px padding
-        widget_width = self._current_display_size + 16
-
-        # Add grid spacing (8px between widgets)
-        widget_width_with_spacing = widget_width + 8
-
-        # Calculate how many columns fit
-        columns = max(1, available_width // widget_width_with_spacing)
-
-        return columns
-
-    def _reflow_if_needed(self):
-        """Re-position the existing tiles when a different number of columns
-        now fits — no widgets are recreated and no images reloaded (UX-23)."""
-        if not self._thumb_widgets:
-            return
-        cols = self._get_grid_columns()
-        if cols == self._laid_out_columns:
-            return
-        widgets = [self._thumb_widgets[p.id] for p in self._current_photos
-                   if p.id in self._thumb_widgets]
-        for w in widgets:
-            self._grid_layout.removeWidget(w)
-        for i, w in enumerate(widgets):
-            self._grid_layout.addWidget(w, i // cols, i % cols)
-        self._laid_out_columns = cols
 
     def _show_shortcuts(self):
         ShortcutsHelpDialog(REVIEW_SHORTCUTS, self).exec()
@@ -1525,7 +1458,7 @@ class ReviewView(QWidget):
         viewer.exec()
         # Leave the grid where the user left the viewer.
         last = viewer.current_photo().id
-        if last in self._thumb_widgets:
+        if self._grid.index_of(last) >= 0:
             self._select_photo(last)
 
     def _reason(self, photo: Photo) -> str:
@@ -1572,122 +1505,93 @@ class ReviewView(QWidget):
         self._current_display_size = value
         self._zoom_slider.setToolTip(f"Thumbnail size: {value}px")
 
-        # Give immediate feedback using decoded pixmaps already in memory.
         for widget in self._thumb_widgets.values():
             widget.update_size(value)
+        self._grid.resize_tiles(card_size(value))
 
-        # Disk/cache reload and column reflow happen once after dragging pauses.
+        # Sharper pictures are asked for once, after dragging pauses.
         self._zoom_debounce.start()
 
     def _apply_zoom_change(self):
-        """Perform the coalesced grid rebuild for the latest slider value."""
-        self._rebuild_grid_with_zoom()
-
-        # Re-select current photo if any
-        if self._selected_photo_id:
-            widget = self._thumb_widgets.get(self._selected_photo_id)
-            if widget:
-                widget.set_selected(True)
+        """Load sharp pictures for the size the slider came to rest on."""
+        self._request_previews()
 
     def _apply_zoom_change_immediately(self):
         """Commit the final slider position when the handle is released."""
         self._zoom_debounce.stop()
         self._apply_zoom_change()
 
-    def _rebuild_grid_with_zoom(self):
-        """Rebuild thumbnail grid with current zoom level."""
-        # Clear existing grid: detach from the tree immediately (setParent)
-        # AND schedule deletion (deleteLater), so old widgets neither linger
-        # in the layout nor leak as parentless orphans.
-        while self._grid_layout.count():
-            item = self._grid_layout.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.setParent(None)
-                widget.deleteLater()
+    def _show_photos(self, photos: list[Photo]):
+        """Fill the grid with these photos, from the top."""
+        self._current_photos = photos
+        self._photo_of = {p.id: p for p in photos}
+        # "Best in group" cue, only when there is a genuine choice. Same ordering
+        # the verdict ranking uses, so 'Best' marks the photo kept first.
+        self._best_photo_id = min(
+            photos, key=lambda p: (-p.quality_score, p.filepath)).id if len(photos) > 1 else None
+        self._grid.show_tiles(list(self._photo_of), card_size(self._current_display_size))
+        self._request_previews()
 
-        self._thumb_widgets.clear()
+    def _make_tile(self, photo_id: str) -> ThumbnailWidget:
+        """Build the card of one photo; the grid asks for it when it comes near the screen."""
+        photo = self._photo_of[photo_id]
+        widget = ThumbnailWidget(photo, is_best=(photo_id == self._best_photo_id),
+                                 suggestion=self._suggestions.get(photo_id))
+        pixmap = self._preview_pixmaps.get(photo_id)
+        if pixmap is not None:
+            self._preview_pixmaps.move_to_end(photo_id)
+        elif photo.thumb_path and os.path.isfile(photo.thumb_path):
+            pixmap = self._thumb_pixmap(photo.thumb_path)
+        widget.set_pixmap(pixmap or QPixmap(), self._current_display_size)
+        widget.set_selected(photo_id in self._selected_ids)
 
-        if not self._current_photos:
-            return
+        widget.clicked.connect(self._on_photo_clicked)
+        widget.verdict_changed.connect(self._on_thumb_verdict_changed)
+        widget.hovered.connect(self._show_hover_preview)
+        widget.open_requested.connect(self._open_viewer)
+        widget.unhovered.connect(self._hide_hover_preview)
+        return widget
 
-        display_size = self._get_display_size()
-        step = self._preview_step_for(display_size)
+    def _on_grid_scrolled(self):
+        self._hide_hover_preview()
+        self._preview_timer.start()
+
+    def _request_previews(self):
+        """Ask for sharp pictures where the stored thumbnail is too small:
+        first for the photos on screen, then for the row around them."""
+        step = self._preview_step_for(self._current_display_size)
         if step != self._preview_pixmap_size:
             self._preview_pixmaps.clear()
             self._preview_pixmap_size = step
-        grid_columns = self._get_grid_columns()
-        missing_previews: list[Photo] = []
-
-        # "Best in group" cue: the top-scored photo, only when there is a
-        # genuine choice (more than one photo in the cluster).
-        best_photo_id = None
-        if len(self._current_photos) > 1:
-            # Same ordering the verdict ranking uses: highest score, then
-            # smallest filepath — so 'Best' marks the photo kept first.
-            best_photo_id = min(
-                self._current_photos,
-                key=lambda p: (-p.quality_score, p.filepath),
-            ).id
-
-        for i, photo in enumerate(self._current_photos):
-            widget = ThumbnailWidget(photo, is_best=(photo.id == best_photo_id),
-                                     suggestion=self._suggestions.get(photo.id))
-            widget.update_size(display_size)
-
-            # Load high-res or cached thumbnail
-            if step:
-                pixmap = self._preview_pixmaps.get(photo.id, QPixmap())
-                if pixmap.isNull():
-                    if photo.thumb_path and os.path.isfile(photo.thumb_path):
-                        pixmap = self._thumb_pixmap(photo.thumb_path)
-                    missing_previews.append(photo)
-            else:
-                # Use cached 200×200 for smaller sizes
-                if photo.thumb_path and os.path.isfile(photo.thumb_path):
-                    pixmap = self._thumb_pixmap(photo.thumb_path)
-                else:
-                    pixmap = QPixmap()
-
-            widget.set_pixmap(pixmap, display_size)
-
-            # Connect signals
-            widget.clicked.connect(self._on_photo_clicked)
-            widget.verdict_changed.connect(self._on_thumb_verdict_changed)
-            widget.hovered.connect(self._show_hover_preview)
-            widget.open_requested.connect(self._open_viewer)
-            widget.unhovered.connect(self._hide_hover_preview)
-
-            # Add to grid
-            row = i // grid_columns
-            col = i % grid_columns
-            self._grid_layout.addWidget(widget, row, col)
-
-            self._thumb_widgets[photo.id] = widget
-        self._laid_out_columns = grid_columns
-
-        if missing_previews:
-            self.previews_requested.emit(missing_previews, step)
+        if not step:
+            return
+        nearby = dict.fromkeys(self._grid.on_screen() + list(self._thumb_widgets))
+        missing = [self._photo_of[i] for i in nearby if i not in self._preview_pixmaps]
+        if missing:
+            self.previews_requested.emit(missing, step)
 
     @Slot(str, int, object)
     def on_preview_ready(self, photo_id: str, step: int, image):
         """Swap in a worker-decoded preview if it still matches the view."""
         if step != self._preview_step_for(self._current_display_size):
             return
-        if not any(photo.id == photo_id for photo in self._current_photos):
-            return
         pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
             return
-        self._preview_pixmaps[photo_id] = pixmap
         self._preview_pixmap_size = step
+        self._preview_pixmaps[photo_id] = pixmap
+        self._preview_pixmaps.move_to_end(photo_id)
+        used = sum(p.width() * p.height() * 4 for p in self._preview_pixmaps.values())
+        while used > PREVIEW_MEMORY and len(self._preview_pixmaps) > 1:
+            _, old = self._preview_pixmaps.popitem(last=False)
+            used -= old.width() * old.height() * 4
         widget = self._thumb_widgets.get(photo_id)
         if widget:
             widget.set_pixmap(pixmap, self._current_display_size)
 
     def _show_hover_preview(self, photo_id: str, cursor_pos: QPoint):
         """Show full-size preview on hover."""
-        photo = next((p for p in self._current_photos if p.id == photo_id), None)
+        photo = self._photo_of.get(photo_id)
         if not photo:
             return
 
@@ -2063,11 +1967,7 @@ class ReviewView(QWidget):
                 "with no duplicates. Untick “Hide single photos” to see them.")
 
     def _clear_grid(self):
-        self._thumb_widgets.clear()
-        while self._grid_layout.count():
-            item = self._grid_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        self._show_photos([])
 
     # ── Cluster selection ────────────────────────────────
 
@@ -2088,11 +1988,7 @@ class ReviewView(QWidget):
 
     def _show_cluster_photos(self, cluster: Cluster, photos: list[Photo]):
         ordered = sort_photos(photos, self._sort_combo.currentText())
-        if ordered is not self._current_photos:
-            self._preview_pixmaps.clear()
-        self._current_photos = ordered
-        self._rebuild_grid_with_zoom()
-
+        self._show_photos(ordered)
         if ordered:
             self._select_photo(ordered[0].id)
 
@@ -2112,8 +2008,7 @@ class ReviewView(QWidget):
 
     def _filtered_photos(self) -> list[Photo]:
         """Every photo that passes the active filters, across all clusters.
-        This is the true batch-action target — not the (possibly capped) set
-        rendered in the grid."""
+        This is what the whole-batch actions work on."""
         photos = self._all_photos()
         if self._passing_photo_ids is not None:
             photos = [p for p in photos if p.id in self._passing_photo_ids]
@@ -2123,27 +2018,12 @@ class ReviewView(QWidget):
         """Lay every filtered photo out in one quality order (O1)."""
         ordered = sort_photos(self._filtered_photos(),
                               self._sort_combo.currentText())
-        self._flat_total = len(ordered)
-        if len(ordered) > MAX_FLAT_GRID:
-            ordered = ordered[:MAX_FLAT_GRID]
-        self._preview_pixmaps.clear()
-        self._current_photos = ordered
         self._current_cluster_idx = -1
-        self._rebuild_grid_with_zoom()
+        self._show_photos(ordered)
         if ordered:
             self._select_photo(ordered[0].id)
-        shown = len(ordered)
-        if not self._flat_total:
-            self._cluster_pos_label.setText(self._empty_state_message())
-        elif self._flat_total > shown:
-            self._cluster_pos_label.setText(
-                f"All photos (ranked) — showing top {shown} of "
-                f"{self._flat_total}; narrow with filters to reach the rest"
-            )
-        else:
-            self._cluster_pos_label.setText(
-                f"All {self._flat_total} photos (ranked)"
-            )
+        self._cluster_pos_label.setText(
+            f"All {len(ordered):,} photos (ranked)" if ordered else self._empty_state_message())
 
     def _on_view_scope_changed(self):
         self._sync_action_labels()
@@ -2201,16 +2081,14 @@ class ReviewView(QWidget):
     def _select_photo(self, photo_id: str):
         """Single-select: replaces the whole selection with one photo."""
         self._selected_photo_id = photo_id
-        self._selected_ids = {photo_id} if photo_id in self._thumb_widgets else set()
+        self._selected_ids = {photo_id} if self._grid.index_of(photo_id) >= 0 else set()
         self._apply_selection_visuals()
         self._ensure_selected_visible()
 
     def _ensure_selected_visible(self):
         """Scroll the grid so the selected photo is on screen — otherwise
         arrow-key navigation moves an unseen selection and looks broken."""
-        widget = self._thumb_widgets.get(self._selected_photo_id)
-        if widget:
-            self._scroll.ensureWidgetVisible(widget, 0, 40)
+        self._grid.ensure_visible(self._selected_photo_id)
 
     def _toggle_selection(self, photo_id: str):
         if photo_id in self._selected_ids:
@@ -2261,10 +2139,8 @@ class ReviewView(QWidget):
         self._apply_selection_visuals()
 
     def _select_all_shown(self):
-        """Select every photo currently rendered in the grid."""
-        self._selected_ids = {
-            p.id for p in self._current_photos if p.id in self._thumb_widgets
-        }
+        """Select every photo in the grid, also those further down."""
+        self._selected_ids = set(self._photo_of)
         self._selected_photo_id = next(iter(self._selected_ids), None)
         self._apply_selection_visuals()
 
@@ -2273,11 +2149,7 @@ class ReviewView(QWidget):
         return self._current_photos
 
     def _selected_photo_index(self) -> int:
-        photos = self._get_current_photos()
-        for i, p in enumerate(photos):
-            if p.id == self._selected_photo_id:
-                return i
-        return -1
+        return self._grid.index_of(self._selected_photo_id)
 
     # ── Verdict-level undo (Ctrl+Z) ──────────────────────
 
@@ -2340,32 +2212,29 @@ class ReviewView(QWidget):
         selection, so the on-card buttons respect multi-select too."""
         verdict = Verdict(verdict_value)
         if photo_id in self._selected_ids and len(self._selected_ids) > 1:
-            for pid in self._selected_ids:
-                widget = self._thumb_widgets.get(pid)
-                if widget:
-                    widget.photo.user_override = True
-                    widget.update_verdict(verdict)
-        else:
-            for photo in self._current_photos:
-                if photo.id == photo_id:
-                    photo.user_override = True
-                    break
+            self._decide(self._selected_ids, verdict)
+        elif photo_id in self._photo_of:
+            self._photo_of[photo_id].user_override = True
         self._update_global_counts()
         self._update_cluster_list_item()
         self.review_state_changed.emit()
+
+    def _decide(self, photo_ids: set[str], verdict: Verdict) -> bool:
+        """Give these photos of the grid a verdict, on screen or not."""
+        photos = [self._photo_of[i] for i in photo_ids if i in self._photo_of]
+        for photo in photos:
+            photo.user_override = True
+            photo.verdict = verdict
+            widget = self._thumb_widgets.get(photo.id)
+            if widget:
+                widget.update_verdict(verdict)
+        return bool(photos)
 
     def _set_selected_verdict(self, verdict: Verdict):
         # Apply to every selected photo (FEAT-03), or the anchor as a fallback.
         target_ids = self._selected_ids or (
             {self._selected_photo_id} if self._selected_photo_id else set())
-        applied = False
-        for pid in target_ids:
-            widget = self._thumb_widgets.get(pid)
-            if widget:
-                widget.photo.user_override = True
-                widget.update_verdict(verdict)
-                applied = True
-        if applied:
+        if self._decide(target_ids, verdict):
             self._update_global_counts()
             self._update_cluster_list_item()
             self.review_state_changed.emit()
@@ -2636,8 +2505,7 @@ class ReviewView(QWidget):
         if not photos:
             return
         idx = self._selected_photo_index()
-        cols = self._laid_out_columns
-        target = idx + direction * cols
+        target = idx + direction * self._grid.columns
         target = max(0, min(target, len(photos) - 1))
         if target != idx:
             self._select_photo(photos[target].id)

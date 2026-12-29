@@ -42,26 +42,25 @@ class GridReflowTests(unittest.TestCase):
                      {"c1": [_p(i) for i in range(30)]}, has_undo=False, events=[])
         rv.set_hide_singletons(False)
         self._settle()
-        rv._rebuild_grid_with_zoom()
-        before_cols = rv._laid_out_columns
+        before_cols = rv._grid.columns
         tiles_before = dict(rv._thumb_widgets)
 
         rv.resize(narrow + 1200, 700)
         self._settle()
-        self.assertGreater(rv._laid_out_columns, before_cols)
+        self.assertGreater(rv._grid.columns, before_cols)
         # same widget objects — moved, not recreated
-        self.assertEqual({k: id(v) for k, v in tiles_before.items()},
-                         {k: id(v) for k, v in rv._thumb_widgets.items()})
+        for photo_id, tile in tiles_before.items():
+            self.assertIs(tile, rv._thumb_widgets[photo_id])
         # the layout really has that many columns
-        first_row = [rv._grid_layout.getItemPosition(rv._grid_layout.indexOf(w))[0]
-                     for w in rv._thumb_widgets.values()].count(0)
-        self.assertEqual(rv._laid_out_columns, first_row)
+        heights = [w.y() for w in rv._thumb_widgets.values()]
+        first_row = heights.count(min(heights))
+        self.assertEqual(rv._grid.columns, first_row)
 
         # Down moves exactly one laid-out row
         photos = rv._get_current_photos()
         rv._select_photo(photos[0].id)
         rv._select_photo_below()
-        self.assertEqual(photos[rv._laid_out_columns].id, rv._selected_photo_id)
+        self.assertEqual(photos[rv._grid.columns].id, rv._selected_photo_id)
 
 
 if __name__ == "__main__":

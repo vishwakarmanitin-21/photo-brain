@@ -30,7 +30,9 @@ class SelectionRestyleTests(unittest.TestCase):
         rv.load_data([Cluster(id="c1", label="c1", member_count=40)], {"c1": photos},
                      has_undo=False, events=[])
         rv.set_hide_singletons(False)
-        self.assertEqual(40, len(rv._thumb_widgets))
+        rv._grid.viewport().resize(1200, 700)
+        rv._select_photo(photos[0].id)
+        self.assertIn(photos[1].id, rv._thumb_widgets)
         first = rv._get_current_photos()[0].id
         rv._select_photo(first)
         with patch.object(ThumbnailWidget, "_update_style", autospec=True) as restyle:
