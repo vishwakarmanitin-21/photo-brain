@@ -16,7 +16,7 @@ from app.core.models import (
 
 log = logging.getLogger("photobrain.session_store")
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS session (
@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS photos (
     faces TEXT,
     exif_datetime TEXT,
     event_id TEXT,
+    duration REAL DEFAULT 0.0,
+    still_at REAL DEFAULT 0.0,
     FOREIGN KEY (session_id) REFERENCES session(id)
 );
 
@@ -198,6 +200,13 @@ MIGRATION_V10_TO_V11 = [
     session_id TEXT NOT NULL,
     prints BLOB NOT NULL
 )""",
+]
+
+
+# Migration from v11 to v12: videos (FEAT-13)
+MIGRATION_V11_TO_V12 = [
+    "ALTER TABLE photos ADD COLUMN duration REAL DEFAULT 0.0",
+    "ALTER TABLE photos ADD COLUMN still_at REAL DEFAULT 0.0",
 ]
 
 
@@ -362,6 +371,17 @@ class SessionStore:
             for sql in MIGRATION_V10_TO_V11:
                 self._conn.execute(sql)
             self._conn.commit()
+            version = 11
+
+        if version == 11:
+            log.info("Migrating database from v11 to v12 (add videos)")
+            for sql in MIGRATION_V11_TO_V12:
+                try:
+                    self._conn.execute(sql)
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e).lower():
+                        log.warning("Migration statement failed: %s", e)
+            self._conn.commit()
 
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         self._conn.commit()
@@ -467,8 +487,8 @@ class SessionStore:
                     scan_order, face_count, face_area_ratio, face_distance,
                     eyes_open_score, smile_score, subject_isolation,
                     expression_naturalness, head_pose_frontal,
-                    face_sharpness, faces, exif_datetime, event_id)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    face_sharpness, faces, exif_datetime, event_id, duration, still_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 [
                     (p.id, session_id, p.filepath, p.filename, p.file_size,
                      p.sha256, p.phash, p.sharpness, p.brightness, p.quality_score,
@@ -477,7 +497,8 @@ class SessionStore:
                      p.face_count, p.face_area_ratio, p.face_distance.value,
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
-                     p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id)
+                     p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id,
+                     p.duration, p.still_at)
                     for p in photos
                 ],
             )
@@ -571,7 +592,8 @@ class SessionStore:
                    user_override=?, thumb_path=?, face_count=?, face_area_ratio=?,
                    face_distance=?, eyes_open_score=?, smile_score=?,
                    subject_isolation=?, expression_naturalness=?, head_pose_frontal=?,
-                   face_sharpness=?, faces=?, exif_datetime=?, event_id=?
+                   face_sharpness=?, faces=?, exif_datetime=?, event_id=?,
+                   duration=?, still_at=?
                    WHERE id=?""",
                 [
                     (p.sha256, p.phash, p.sharpness, p.brightness,
@@ -580,7 +602,8 @@ class SessionStore:
                      p.face_count, p.face_area_ratio, p.face_distance.value,
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
-                     p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id, p.id)
+                     p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id,
+                     p.duration, p.still_at, p.id)
                     for p in photos
                 ],
             )
@@ -822,6 +845,8 @@ class SessionStore:
             faces=_faces_from_text(row["faces"]),
             exif_datetime=row["exif_datetime"],
             event_id=row["event_id"],
+            duration=row["duration"] or 0.0,
+            still_at=row["still_at"] or 0.0,
         )
 
     @staticmethod

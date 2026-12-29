@@ -4,6 +4,7 @@ A local-first Windows desktop application for cleaning and organizing large batc
 
 ## Features
 
+- **Videos too** — keeps your videos, sets aside copies, accidental ones and those that show nothing, and plays them in the app
 - **Duplicate Detection** — finds exact duplicates (SHA256) and near-duplicates (perceptual hash)
 - **Quality Scoring** — judges focus, light, faces, open eyes and smiles. It does not judge composition or beauty
 - **Face Detection** — finds close-up faces and small ones in group and event photos
@@ -86,14 +87,14 @@ what keeps your photos on your PC.)
 
 ### 1. Select a Folder
 
-Choose a folder containing your photos (JPEG, PNG, WEBP, HEIC/HEIF) and click **Find my best photos**. Folders inside it are included.
+Choose a folder containing your photos (JPEG, PNG, WEBP, HEIC/HEIF) and click **Find my best photos**. Folders inside it are included. If there are videos, *Sort the videos too* decides whether they are sorted or stay where they are.
 
 ### 2. Scan
 
 The scan pipeline runs in the background with live progress:
 
 0. **Before it starts** — if photos are only online (OneDrive), it says how many and how large, and asks before Windows downloads them
-1. **Collect** — finds all `.jpg`, `.jpeg`, `.png` files
+1. **Collect** — finds all photos and, if you want, videos. Of a video it looks at 8 frames spread over its length
 2. **Hash** — computes SHA256 for exact duplicate detection
 3. **Perceptual Hash** — computes pHash for near-duplicate detection
 4. **Score** — measures sharpness and brightness for each photo
@@ -112,7 +113,11 @@ PhotoBrain opens on its own result. Nothing has moved yet.
 - **Whose photos** — *Everyone*, or *My family* to keep only the photos your family is in. The first time, PhotoBrain shows the faces it sees most and asks "Who is this?": click a relation (*Wife*, *Son*, *Mom*…), type a name, or choose *Not family* or *Skip*. You can also just click people without naming them. It recognises them in the next folders, and two looks with the same name (from the side, years apart) become one person. *Name people…* opens this again. Photos are then judged by how *they* look, not by strangers in the crowd. A photo they *may* be in is kept and shown under *Worth a look*, never silently set aside.
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
-Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back. A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
+Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back.
+
+**Videos** are kept, except exact copies, smaller copies (as WhatsApp makes them), those under 2 seconds and those that are black, white or blurred throughout. PhotoBrain does not choose between two different videos. With *My family* it keeps those with somebody of your family in one of the frames it looked at; it can miss somebody seen only briefly. Double-click a video, then press `Space` to play it.
+
+ A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
 
 **What PhotoBrain knows about faces stays on your PC.** It describes faces only after you use *My family*. A description is a list of numbers; no pictures are kept with it. Descriptions are stored in the `.photobrain` folder beside your photos and in your own Windows profile, and the names you give only in your profile; neither is ever in logs or exports. *Name people… → Forget everyone* erases them all.
 
@@ -294,8 +299,9 @@ photo-brain/
       ranking_eval.py           # Ranking scorecard: moments, labels, metrics, baseline gate
       faces.py                  # Face detection (whole photo + tiles) + expression analysis (mediapipe)
       events.py                 # EXIF date/time extraction + event grouping
+      video.py                  # Frames, length, date and fingerprints of a video
       thumbnails.py             # Thumbnail cache management
-      session_store.py          # SQLite persistence layer (schema v11)
+      session_store.py          # SQLite persistence layer (schema v12)
       people.py                 # Tells people apart: groups the faces of a folder
       family.py                 # Which photos the family is in, and how they look there
       known_people.py           # Remembers the family on this PC, and forgets it
@@ -305,6 +311,7 @@ photo-brain/
       setup_view.py             # Home screen / folder selection
       scan_view.py              # Scan progress screen with live stats
       review_view.py            # Photo review screen with filters
+      video_pane.py             # Plays a video in the full-size view
       people_dialog.py          # "Who is in your family?"
       name_card.py              # "Who is this?": a name or relation for one person
       dialogs.py                # Settings, confirmation, and result dialogs
@@ -339,6 +346,8 @@ your-photos/
 - PNG (`.png`)
 - WEBP (`.webp`)
 - HEIC / HEIF (`.heic`, `.heif`) — the default iPhone format, via `pillow-heif`
+
+- Videos: MP4, MOV and the other types listed in `app/util/paths.py` (`VIDEO_EXTENSIONS`)
 
 ## Known Limitations
 

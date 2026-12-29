@@ -9,15 +9,15 @@ from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistanc
 from app.core.hashing import compute_sha256, compute_phash, phash_and_gray
 from app.core.scoring import (
     score_photo, suggest_verdicts, rescore_with_faces, effective_keep_count,
-    compute_quality_score, score_lost_faces,
+    best_first, compute_quality_score, score_lost_faces,
 )
 from app.core.sharpness import frame_sharpness
 from app.core.clustering import build_clusters, group_by_sha256
-from app.core import faces
+from app.core import faces, video
 from app.core.faces import detect_faces, analyze_expressions, analyze_photo
 from app.core.events import extract_exif_datetime, build_events
 from app.util.memory import total_memory_gb
-from app.util.paths import SUPPORTED_EXTENSIONS, SKIP_DIRS
+from app.util.paths import SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS, is_video
 
 log = logging.getLogger("photobrain.scanner")
 
@@ -34,15 +34,16 @@ def face_worker_count() -> int:
     return max(2, min(16, (os.cpu_count() or 4) - 1, int(total_memory_gb() / 2)))
 
 
-def collect_files(root_folder: str) -> list[str]:
-    """Recursively collect supported image files, skipping output dirs."""
+def collect_files(root_folder: str, with_videos: bool = False) -> list[str]:
+    """Recursively collect supported files, skipping output dirs."""
+    wanted = SUPPORTED_EXTENSIONS | VIDEO_EXTENSIONS if with_videos else SUPPORTED_EXTENSIONS
     files = []
     for dirpath, dirnames, filenames in os.walk(root_folder):
         # Prune output directories in-place
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fname in filenames:
             ext = os.path.splitext(fname)[1].lower()
-            if ext in SUPPORTED_EXTENSIONS:
+            if ext in wanted:
                 files.append(os.path.normpath(os.path.join(dirpath, fname)))
     files.sort()  # deterministic ordering
     log.info("Collected %d files from %s", len(files), root_folder)
@@ -95,6 +96,24 @@ def _fingerprint_score_one(filepath: str) -> tuple:
     return phash, sharpness, brightness, compute_quality_score(sharpness, brightness)
 
 
+def _look_at(filepath: str) -> dict:
+    """The fields of a Photo that one look at the file gives."""
+    if not is_video(filepath):
+        phash, sharpness, brightness, quality = _fingerprint_score_one(filepath)
+        return dict(phash=phash, sharpness=sharpness, brightness=brightness, quality_score=quality)
+    look = video.look_into(filepath)
+    if look is None:
+        return _UNREADABLE
+    return dict(
+        phash=look.hashes[0] if look.hashes else None, other_hashes=look.hashes[1:],
+        sharpness=look.sharpness, brightness=look.brightness,
+        quality_score=compute_quality_score(look.sharpness, look.brightness),
+        duration=look.seconds, still_at=look.still_at)
+
+
+_UNREADABLE = dict(phash=None, sharpness=0.0, brightness=0.0, quality_score=0.0)
+
+
 def fingerprint_and_score(
     photos: list[Photo],
     progress_cb: Optional[ProgressCallback] = None,
@@ -120,7 +139,7 @@ def fingerprint_and_score(
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_to_group = {
-            pool.submit(_fingerprint_score_one, group[0].filepath): group
+            pool.submit(_look_at, group[0].filepath): group
             for group in groups
         }
         for future in as_completed(future_to_group):
@@ -129,17 +148,15 @@ def fingerprint_and_score(
                 return
             group = future_to_group[future]
             try:
-                phash, sharpness, brightness, quality = future.result()
+                found = future.result()
             except Exception as e:
                 log.warning("Fingerprint/score failed for %s: %s",
                             group[0].filepath, e)
-                phash, sharpness, brightness, quality = None, 0.0, 0.0, 0.0
+                found = _UNREADABLE
 
             for p in group:
-                p.phash = phash
-                p.sharpness = sharpness
-                p.brightness = brightness
-                p.quality_score = quality
+                for name, value in found.items():
+                    setattr(p, name, value)
 
             done += len(group)
             if progress_cb and (done % 50 < len(group) or done == total):
@@ -270,6 +287,7 @@ def detect_and_analyze_faces(
                 p.face_sharpness = r.get("face_sharpness", 0.0)
                 p.faces = r.get("faces", ())
                 p.face_prints = r.get("face_prints", b"")
+                p.still_at = r.get("still_at", p.still_at)
                 p.quality_score = rescore_with_faces(p)
 
             if r["face_count"] > 0:
@@ -418,7 +436,7 @@ def extract_dates(
         if cancel_check and cancel_check():
             return dated
 
-        dt = extract_exif_datetime(photo.filepath)
+        dt = video.taken_at(photo.filepath) if photo.is_video else extract_exif_datetime(photo.filepath)
         if dt:
             photo.exif_datetime = dt
             dated += 1
@@ -454,14 +472,16 @@ def assign_verdicts(
         if not members:
             continue
 
-        score_lost_faces(members)
-        members.sort(key=lambda p: (-p.quality_score, p.filepath))
+        if not members[0].is_video:
+            score_lost_faces(members)
+        members.sort(key=best_first)
         cluster.representative_photo_id = members[0].id
 
-        # For exact-dup-only clusters, keep only 1 regardless of setting.
+        # For exact-dup-only clusters, keep only 1 regardless of setting; videos are
+        # only ever grouped when they are copies of one video.
         # Otherwise start from the user's ceiling but trim it when the
         # lower-ranked members are clearly worse than the best.
-        if cluster.is_exact_dup_group:
+        if cluster.is_exact_dup_group or members[0].is_video:
             keep_n = 1
         else:
             keep_n = effective_keep_count(members, keep_per_cluster)

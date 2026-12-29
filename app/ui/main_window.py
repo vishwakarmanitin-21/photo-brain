@@ -162,6 +162,7 @@ class MainWindow(QMainWindow):
         self.review_view.set_hide_singletons(self._settings.hide_singletons(True))
         self.review_view.set_zoom(self._settings.zoom(self.review_view.current_zoom()))
 
+        self.setup_view.set_with_videos(self._settings.with_videos())
         self.stack.addWidget(self.setup_view)   # 0
         self.stack.addWidget(self.scan_view)    # 1
         self.stack.addWidget(self.review_view)  # 2
@@ -173,6 +174,7 @@ class MainWindow(QMainWindow):
         self.setup_view.scan_requested.connect(self._start_scan)
         self.setup_view.resume_requested.connect(self._resume_session)
         self.setup_view.settings_requested.connect(self._show_settings)
+        self.setup_view.with_videos_changed.connect(self._settings.save_with_videos)
         self.scan_view.cancel_requested.connect(self._cancel_scan)
         self.scan_view.continue_requested.connect(self._on_continue_to_review)
         self.review_view.apply_requested.connect(self._on_apply)
@@ -296,6 +298,7 @@ class MainWindow(QMainWindow):
             self._event_gap_hours, self._face_detection_enabled,
             face_min_confidence=self._face_min_confidence,
             face_prints=self._remember_folder_for_faces(folder),
+            with_videos=self.setup_view.with_videos(),
         )
         self.scan_worker.progress_updated.connect(self.scan_view.update_progress)
         self.scan_worker.current_file.connect(self.scan_view.update_current_file)

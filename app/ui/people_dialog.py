@@ -52,14 +52,16 @@ class _CutOut(QRunnable):
         self._photo, self._faces, self._size, self._relay = photo, faces, size, relay
 
     def run(self):
-        image = load_bounded_image(self._photo.filepath, _PHOTO_SIZE)
-        if image.isNull():
-            return
-        try:
-            for face in self._faces:
-                self._relay.ready.emit(self._photo.id, face, cut_out_face(image, face, self._size))
-        except RuntimeError:
-            pass    # the dialog is gone
+        for at in dict.fromkeys(face.at for face in self._faces):
+            image = load_bounded_image(self._photo.filepath, _PHOTO_SIZE, at if self._photo.is_video else None)
+            if image.isNull():
+                continue
+            try:
+                for face in self._faces:
+                    if face.at == at:
+                        self._relay.ready.emit(self._photo.id, face, cut_out_face(image, face, self._size))
+            except RuntimeError:
+                return      # the dialog is gone
 
 
 _TILE = QSize(_BIG + _SMALL + 4 + 2 * _PAD, _BIG + 2 * _PAD + 44)

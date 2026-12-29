@@ -12,15 +12,19 @@ import tempfile
 import threading
 import urllib.request
 from dataclasses import dataclass, replace
+from typing import Iterable
 
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from app.core import video
 from app.core.image_io import read_image
 from app.core.models import Face
 from app.core.offline import load_mediapipe
-from app.core.sharpness import average_face_sharpness, one_face_sharpness
+from app.core.scoring import compute_quality_score
+from app.core.sharpness import average_face_sharpness, frame_sharpness, one_face_sharpness
+from app.util.paths import is_video
 
 log = logging.getLogger("photobrain.faces")
 
@@ -712,12 +716,28 @@ def make_face_prints(bgr, rgb, boxes: list[FaceBox]) -> np.ndarray:
 
 def read_face_prints(filepath: str, faces: tuple[Face, ...]) -> bytes:
     """The prints of faces found in an earlier scan, as stored in the session."""
+    if is_video(filepath):
+        return _read_video_prints(filepath, faces)
     img = read_image(filepath)
     if img is None or not faces:
         return b""
+    return _prints_of(img, faces).tobytes()
+
+
+def _prints_of(img, faces: Iterable[Face]) -> np.ndarray:
     h, w = img.shape[:2]
     boxes = [FaceBox(f.x * w, f.y * h, f.width * w, f.height * h, 1.0, False) for f in faces]
-    return make_face_prints(img, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), boxes).tobytes()
+    return make_face_prints(img, cv2.cvtColor(img, cv2.COLOR_BGR2RGB), boxes)
+
+
+def _read_video_prints(filepath: str, faces: tuple[Face, ...]) -> bytes:
+    prints = np.zeros((len(faces), 128), dtype=np.float32)
+    for at in dict.fromkeys(face.at for face in faces):
+        frame = video.read_frame(filepath, at)
+        here = [i for i, face in enumerate(faces) if face.at == at]
+        if frame is not None:
+            prints[here] = _prints_of(frame, [faces[i] for i in here])
+    return prints.tobytes()
 
 
 def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, float, float, float]:
@@ -767,6 +787,48 @@ def analyze_photo(filepath: str, with_prints: bool = False) -> dict:
     Decodes the image and finds its faces once, and reuses both for expression
     analysis (PERF-03).
     """
+    if is_video(filepath):
+        return _analyze_video(filepath, with_prints)
+    return _analyze_picture(read_image(filepath), filepath, with_prints)
+
+
+# Below this two faces in a video are taken for two people. One person's faces in one
+# light are more alike; a second entry of somebody costs nothing but a little time.
+_SAME_IN_VIDEO = 0.36
+
+
+def _analyze_video(filepath: str, with_prints: bool) -> dict:
+    """The frame of a video in which people look best stands for it. Whoever is only
+    seen in other frames is added to its faces, so the user's family is found there too."""
+    tell_apart = with_prints or can_match_faces()
+    looks = []
+    for _, at, frame in video.frames(filepath):
+        look = _analyze_picture(frame, filepath, tell_apart)
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        look["still_at"] = at
+        look["faces"] = tuple(replace(face, at=at) for face in look["faces"])
+        looks.append((compute_quality_score(
+            frame_sharpness(gray), float(gray.mean()), look["face_count"], look["eyes_open"], look["smile"],
+            look["subject_isolation"], look["expression_naturalness"], look["head_pose_frontal"],
+            look["face_sharpness"]), -at, look))
+    with_faces = [entry for entry in looks if entry[2]["face_count"] > 0]
+    if not with_faces:
+        nobody = _analyze_picture(None, filepath, False)
+        return nobody | ({"still_at": max(looks)[2]["still_at"]} if looks else {})
+    ranked = [look for _, _, look in sorted(with_faces, key=lambda entry: entry[:2], reverse=True)]
+    best = ranked[0]
+    faces, prints = list(best["faces"]), np.frombuffer(best["face_prints"], np.float32).reshape(-1, 128)
+    if tell_apart and len(prints) == len(faces):
+        for look in ranked[1:]:
+            theirs = np.frombuffer(look["face_prints"], np.float32).reshape(-1, 128)
+            for face, vector in zip(look["faces"], theirs):
+                if face.main and vector.any() and float((prints @ vector).max(initial=0.0)) < _SAME_IN_VIDEO:
+                    faces.append(face)
+                    prints = np.vstack([prints, vector])
+    return best | {"faces": tuple(faces), "face_prints": prints.tobytes() if with_prints else b""}
+
+
+def _analyze_picture(img, filepath: str, with_prints: bool) -> dict:
     result = {
         "face_count": 0,
         "face_area_ratio": 0.0,
@@ -780,7 +842,6 @@ def analyze_photo(filepath: str, with_prints: bool = False) -> dict:
         "faces": (),
         "face_prints": b"",
     }
-    img = read_image(filepath)
     if img is None or img.shape[0] == 0 or img.shape[1] == 0:
         return result
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)

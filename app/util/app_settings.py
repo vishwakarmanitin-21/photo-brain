@@ -43,6 +43,7 @@ class AppSettings:
     K_HIDE_SINGLETONS = "review/hide_singletons"
     K_AMOUNT = "final_check/amount"
     K_ONLY_FAMILY = "final_check/only_family"
+    K_VIDEOS = "scan/videos"
 
     def __init__(self, settings: QSettings | None = None):
         self._s = settings or QSettings()
@@ -78,6 +79,13 @@ class AppSettings:
         self._s.setValue(self.K_EVENT_GAP, float(event_gap))
         self._s.setValue(self.K_FACES, bool(faces))
         self._s.setValue(self.K_FACE_CONF, float(face_min_confidence))
+
+    def with_videos(self) -> bool:
+        """Whether a scan sorts the videos of a folder too."""
+        return _to_bool(self._s.value(self.K_VIDEOS), True)
+
+    def save_with_videos(self, value: bool) -> None:
+        self._s.setValue(self.K_VIDEOS, bool(value))
 
     # ── Final check ──
     def amount(self, default: str) -> str:

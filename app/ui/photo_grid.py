@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalett
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate
 
 from app.core.models import Photo, Verdict
+from app.core.video import length_text
 from app.ui.theme import ACCENT, BODY_PT, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, hairline, muted
 
 PhotoRole = Qt.UserRole + 1
@@ -129,7 +130,8 @@ class PhotoListModel(QAbstractListModel):
         if role == PhotoRole:
             return photo
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
-            return f"{photo.filename}, {VERDICT_LABEL[photo.verdict]}, {self._reason_of(photo)}"
+            kind = f"video of {length_text(photo.duration)}, " if photo.is_video else ""
+            return f"{photo.filename}, {kind}{VERDICT_LABEL[photo.verdict]}, {self._reason_of(photo)}"
         if role == Qt.ToolTipRole:
             return f"{photo.filename}\n{self._reason_of(photo)}"
         return None
@@ -190,6 +192,7 @@ class PhotoTileDelegate(QStyledItemDelegate):
         painter.setBrush(palette.color(QPalette.Base))
         painter.drawRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 8, 8)
 
+        target = picture_area
         picture = self._loader.get(photo)
         if picture is not None and not picture.isNull():
             size = picture.size().scaled(picture_area.size(), Qt.KeepAspectRatio)
@@ -201,6 +204,9 @@ class PhotoTileDelegate(QStyledItemDelegate):
             painter.setPen(soft)
             painter.setFont(self._small_font)
             painter.drawText(picture_area, Qt.AlignCenter, "Can't be shown" if unreadable else "Loading…")
+
+        if photo.is_video:
+            self._paint_length(painter, target, photo)
 
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(VERDICT_COLOR[photo.verdict]))
@@ -220,6 +226,19 @@ class PhotoTileDelegate(QStyledItemDelegate):
         painter.drawText(reason_area, Qt.AlignLeft | Qt.AlignVCenter, self._body_metrics.elidedText(
             index.model().reason(photo), Qt.ElideRight, reason_area.width()))
         painter.restore()
+
+    def _paint_length(self, painter: QPainter, picture: QRect, photo: Photo) -> None:
+        """A play sign and how long the video is, over the corner of its picture."""
+        text = f"▶ {length_text(photo.duration)}"
+        size = QSize(self._button_metrics.horizontalAdvance(text) + 16, self._button_metrics.height() + 6)
+        badge = QRect(picture.right() - size.width() - 5, picture.bottom() - size.height() - 5,
+                      size.width(), size.height())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 175))
+        painter.drawRoundedRect(badge, 5, 5)
+        painter.setPen(Qt.white)
+        painter.setFont(self._button_font)
+        painter.drawText(badge, Qt.AlignCenter, text)
 
     def sizeHint(self, option, index) -> QSize:
         return self.tile_size

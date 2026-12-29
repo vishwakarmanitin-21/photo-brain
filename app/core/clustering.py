@@ -7,6 +7,7 @@ from typing import Optional
 
 import numpy as np
 
+from app.core.hashing import hamming_distance
 from app.core.models import Photo, Cluster, DupType
 
 log = logging.getLogger("photobrain.clustering")
@@ -40,6 +41,22 @@ def _within_time_gap(a: Photo, b: Photo, max_gap_seconds: Optional[float]) -> bo
         return abs((ta - tb).total_seconds()) <= max_gap_seconds
     except TypeError:
         return True  # mixed tz-awareness → don't block
+
+
+# A smaller copy of a video (sent by WhatsApp, for example) runs just as long and shows
+# the same at every point. Its date may be the day it was sent, so time doesn't count.
+_COPY_SECONDS = 0.25
+_COPY_ALIKE = 10
+
+
+def _may_join(a: Photo, b: Photo, max_gap_seconds: Optional[float]) -> bool:
+    """Whether two files with like fingerprints may be shots of one moment."""
+    if a.is_video or b.is_video:
+        return (a.is_video and b.is_video and abs(a.duration - b.duration) <= _COPY_SECONDS
+                and len(a.other_hashes) == len(b.other_hashes)
+                and all(hamming_distance(x, y) <= _COPY_ALIKE
+                        for x, y in zip((a.phash, *a.other_hashes), (b.phash, *b.other_hashes))))
+    return _within_time_gap(a, b, max_gap_seconds)
 
 
 class UnionFind:
@@ -149,7 +166,7 @@ def build_clusters(
             own = np.uint64(int(rep.phash, 16))
             alike = np.bitwise_count(hashes[:len(hashed)] ^ own) <= threshold
             chosen = next((hashed[i] for i in np.flatnonzero(alike)
-                           if _within_time_gap(rep, hashed[i], max_time_gap_seconds)), None)
+                           if _may_join(rep, hashed[i], max_time_gap_seconds)), None)
         if chosen is None:
             anchors.append(rep)
             anchor_members[rep.id] = [rep.id]

@@ -30,6 +30,7 @@ class ScanWorker(QThread):
         face_detection_enabled: bool = True,
         face_min_confidence: float = 0.5,
         face_prints: bool = False,
+        with_videos: bool = False,
     ):
         super().__init__()
         self.source_folder = source_folder
@@ -41,6 +42,7 @@ class ScanWorker(QThread):
         self.face_detection_enabled = face_detection_enabled
         self.face_min_confidence = face_min_confidence
         self.face_prints = face_prints
+        self.with_videos = with_videos
         self._cancelled = False
 
     def cancel(self):
@@ -83,14 +85,14 @@ class ScanWorker(QThread):
     def _run_pipeline(self):
         # Phase 1: Collect files
         self.phase_changed.emit(PHASE_FIND)
-        files = collect_files(self.source_folder)
+        files = collect_files(self.source_folder, self.with_videos)
         if self._cancelled:
             return False
         self.stats_updated.emit("total_files", len(files))
         self.store.update_session_progress(self.session_id, len(files), 0)
 
         if not files:
-            self.scan_error.emit("No supported image files found in the selected folder.")
+            self.scan_error.emit("No photos or videos were found in this folder.")
             return False
 
         self.store.update_session_status(self.session_id, SessionStatus.SCANNING)

@@ -11,6 +11,8 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
 from app.core.models import Photo, Verdict
 from app.ui import theme
 from app.ui.face_marks import face_marks
+from app.core.scoring import best_first
+from app.core.video import length_text
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import ZoomPanView
 
@@ -40,8 +42,8 @@ class _LoadTask(QRunnable):
         self.photo, self.max_dim, self.relay, self.full = photo, max_dim, relay, full
 
     def run(self):
-        path = self.photo.filepath
-        image = load_full_image(path) if self.full else load_bounded_image(path, self.max_dim)
+        path, at = self.photo.filepath, self.photo.picture_at
+        image = load_full_image(path, at) if self.full else load_bounded_image(path, self.max_dim, at)
         try:
             self.relay.done.emit(self.photo.id, self.full, image)
         except RuntimeError:
@@ -99,7 +101,7 @@ class _PhotoPanel(QFrame):
 
         stats = [f"Quality {_rating(photo.quality_score)}/100",
                  _fmt_size(photo.file_size),
-                 f"sharp {photo.sharpness:.0f}"]
+                 length_text(photo.duration) if photo.is_video else f"sharp {photo.sharpness:.0f}"]
         if photo.face_count:
             stats.append(f"{photo.face_count} face"
                          + ("s" if photo.face_count > 1 else ""))
@@ -153,7 +155,8 @@ class _PhotoPanel(QFrame):
         # Decoded at screen pixels (panel size x devicePixelRatio) so it is
         # sharp on a scaled display; the full-resolution decode replaces it
         # without moving the view when the user zooms in.
-        self._image.set_image(image, upright_size(self.photo.filepath), keep_view=full)
+        size = image.size() if self.photo.is_video else upright_size(self.photo.filepath)
+        self._image.set_image(image, size, keep_view=full)
 
     def _set(self, verdict: Verdict):
         self.photo.verdict = verdict
@@ -188,7 +191,7 @@ class CompareDialog(QDialog):
         self.resize(min(avail.width() - 40, (image_px + 40) * per_row + 60),
                     min(avail.height() - 40, image_px + 300))
 
-        ranked = sorted(photos, key=lambda p: (-p.quality_score, p.filepath))
+        ranked = sorted(photos, key=best_first)
         best_id = ranked[0].id if len(ranked) > 1 else None
 
         layout = QVBoxLayout(self)

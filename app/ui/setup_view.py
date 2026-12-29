@@ -2,12 +2,12 @@
 import os
 import shutil
 
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 from PySide6.QtCore import Signal, Qt, QThread
 
 from app.ui import theme
 from app.util.cloud_files import download_size, size_text
-from app.util.paths import has_existing_session, SUPPORTED_EXTENSIONS, SKIP_DIRS
+from app.util.paths import has_existing_session, SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
 
 _COLUMN_WIDTH = 600
 
@@ -20,6 +20,7 @@ class _FolderCountWorker(QThread):
     progress = Signal(int)   # count so far
     counted = Signal(int)    # final count (only if not cancelled)
     online_only = Signal(int, object)   # before `counted`: photos a scan would download, bytes
+    videos = Signal(int, int, object)   # before `counted`: videos, those to download, their bytes
 
     def __init__(self, folder: str, parent=None):
         super().__init__(parent)
@@ -30,33 +31,43 @@ class _FolderCountWorker(QThread):
         self._cancelled = True
 
     def run(self):
-        count = online = size = 0
+        found, online, size = [0, 0], [0, 0], [0, 0]    # photos, videos
         for dirpath, dirnames, filenames in os.walk(self._folder):
             if self._cancelled:
                 return
             dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
             for f in filenames:
-                if os.path.splitext(f)[1].lower() in SUPPORTED_EXTENSIONS:
-                    count += 1
+                ext = os.path.splitext(f)[1].lower()
+                kind = 0 if ext in SUPPORTED_EXTENSIONS else 1 if ext in VIDEO_EXTENSIONS else None
+                if kind is not None:
+                    found[kind] += 1
                     to_download = download_size(os.path.join(dirpath, f))
                     if to_download is not None:
-                        online += 1
-                        size += to_download
-            self.progress.emit(count)
+                        online[kind] += 1
+                        size[kind] += to_download
+            self.progress.emit(sum(found))
         if not self._cancelled:
-            self.online_only.emit(online, size)
-            self.counted.emit(count)
+            self.online_only.emit(online[0], size[0])
+            self.videos.emit(found[1], online[1], size[1])
+            self.counted.emit(found[0])
+
+
+def _counted(photos: int, videos: int) -> str:
+    """"1,200 photos and 56 videos", without the kind there is none of."""
+    parts = [f"{n:,} {noun}{'' if n == 1 else 's'}" for n, noun in ((photos, "photo"), (videos, "video")) if n]
+    return " and ".join(parts)
 
 
 class SetupView(theme.ThemedWidget):
     scan_requested = Signal(str)       # source folder path
     resume_requested = Signal(str)     # source folder path
     settings_requested = Signal()
+    with_videos_changed = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._folder_path = ""
-        self._online = (0, 0)       # photos a scan would download, and their size
+        self._forget_counts()
         self._build_ui()
         self.setAcceptDrops(True)
 
@@ -93,6 +104,12 @@ class SetupView(theme.ThemedWidget):
         self._count_label = self.label(soft=True)
         self._count_label.setWordWrap(True)
         layout.addWidget(self._count_label)
+        self._videos_box = self.styled(QCheckBox("Sort the videos too"), lambda box: None)
+        self._videos_box.setToolTip("Keeps your videos and sets aside copies, accidental ones and those that show nothing")
+        self._videos_box.setChecked(True)
+        self._videos_box.setVisible(False)
+        self._videos_box.toggled.connect(self._on_with_videos)
+        layout.addWidget(self._videos_box)
         layout.addSpacing(6)
 
         buttons = QHBoxLayout()
@@ -115,7 +132,7 @@ class SetupView(theme.ThemedWidget):
 
         # First-run guidance: what the app does and what it will create (UX-15).
         for title, text in (
-            ("1. PhotoBrain looks at every photo",
+            ("1. PhotoBrain looks at every photo and video",
              "Focus, light, faces, closed eyes and repeats. Everything stays on this PC."),
             ("2. You check its choices",
              "It opens on the closest decisions. Change any photo with one click."),
@@ -201,12 +218,14 @@ class SetupView(theme.ThemedWidget):
 
     def _start_count(self, folder: str):
         self._stop_count()
-        self._online = (0, 0)
-        self._count_label.setText("Counting photos…")
+        self._forget_counts()
+        self._videos_box.setVisible(False)
+        self._count_label.setText("Counting…")
         self._scan_btn.setEnabled(False)
         worker = _FolderCountWorker(folder, self)
         worker.progress.connect(self._on_count_progress)
         worker.online_only.connect(self._on_online_only)
+        worker.videos.connect(self._on_videos)
         worker.counted.connect(self._on_count_done)
         self._count_worker = worker
         worker.start()
@@ -219,34 +238,72 @@ class SetupView(theme.ThemedWidget):
         self._count_worker = None
 
     def _on_count_progress(self, count: int):
-        self._count_label.setText(f"Counting photos… {count:,} so far")
+        self._count_label.setText(f"Counting… {count:,} so far")
+
+    def _forget_counts(self):
+        self._photos = 0
+        self._online = (0, 0)           # photos a scan would download, and their size
+        self._videos = (0, 0, 0)        # videos, those a scan would download, their size
 
     def _on_count_done(self, count: int):
-        text = f"{count:,} photos found" if count else "No photos found in this folder."
-        online, size = self._online
+        self._photos = count
+        self._videos_box.setVisible(self._videos[0] > 0)
+        self._show_counts()
+
+    def _show_counts(self):
+        videos = self._videos[0]
+        sorted_too = videos if self.with_videos() else 0
+        text = f"{_counted(self._photos, videos)} found" if self._photos or videos else (
+            "No photos or videos found in this folder.")
+        if videos > sorted_too:
+            text += ". The videos will stay where they are"
+        online, size = self._to_download()
         if online:
             text += (f". {online:,} of them ({size_text(size)}) are only online, in OneDrive for example, "
                      "and must be downloaded to be looked at.")
         self._count_label.setText(text)
         self._fit_column()      # the text may take a second line now
-        self._scan_btn.setEnabled(count > 0)
+        self._scan_btn.setEnabled(self._photos + sorted_too > 0)
 
     def _on_online_only(self, online: int, size: int):
         self._online = (online, size)
 
+    def _on_videos(self, videos: int, online: int, size: int):
+        self._videos = (videos, online, size)
+
+    def _to_download(self) -> tuple[int, int]:
+        """How many files a scan would download, and their size."""
+        online, size = self._online
+        if self.with_videos():
+            online, size = online + self._videos[1], size + self._videos[2]
+        return online, size
+
+    def with_videos(self) -> bool:
+        return self._videos_box.isChecked()
+
+    def set_with_videos(self, on: bool):
+        self._videos_box.blockSignals(True)     # nothing was counted or chosen yet
+        self._videos_box.setChecked(on)
+        self._videos_box.blockSignals(False)
+
+    def _on_with_videos(self, on: bool):
+        self._show_counts()
+        self.with_videos_changed.emit(on)
+
     def _may_download(self) -> bool:
         """Ask before a scan makes Windows download photos."""
-        online, size = self._online
+        online, size = self._to_download()
         if not online:
             return True
         free = shutil.disk_usage(self._folder_path).free
         fits = size < free
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question if fits else QMessageBox.Warning)
-        box.setWindowTitle("Download photos first?")
-        box.setText(f"Windows will download {online:,} photos ({size_text(size)}) to look at them.")
+        videos = self._videos[1] if self.with_videos() else 0
+        box.setWindowTitle("Download them first?")
+        box.setText(f"Windows will download {_counted(online - videos, videos)} ({size_text(size)}) to look at them.")
         box.setInformativeText(
-            f"This drive has {size_text(free)} free. The photos stay on this PC afterwards; in File Explorer, "
+            f"This drive has {size_text(free)} free. They stay on this PC afterwards; in File Explorer, "
             "\"Free up space\" makes them online-only again." if fits else
             f"This drive has only {size_text(free)} free, so they won't all fit. Choose a smaller folder.")
         go = box.addButton("Download and continue", QMessageBox.AcceptRole)

@@ -32,7 +32,7 @@ CHECK, KEEPING, ASIDE = "check", "keeping", "aside"
 _TAB_TEXT = {
     CHECK: ("Worth a look", "The closest decisions, each beside the shot that was kept. Click a photo’s coloured button to change it."),
     KEEPING: ("Keeping", "The photos PhotoBrain would keep. Click Keep on a photo to set it aside instead."),
-    ASIDE: ("Setting aside", "Repeats and weaker shots. They move to a separate folder; nothing is deleted."),
+    ASIDE: ("Setting aside", "Repeats, copies and weaker shots. They move to a separate folder; nothing is deleted."),
 }
 _ASIDE_FAMILY_HINT = ("Photos without your family, repeats and weaker shots. "
                       "They move to a separate folder; nothing is deleted.")
@@ -315,9 +315,10 @@ class FinalCheckView(theme.ThemedWidget):
         kept = sum(p.verdict == Verdict.KEEP for p in done)
         aside = sum(p.verdict == Verdict.ARCHIVE for p in done)
         left = sum(p.verdict == Verdict.REVIEW for p in self._photos)
-        text = f"{_count(kept)} kept. {_count(aside)} set aside in their own folder."
+        noun = "file" if self._has_videos() else "photo"
+        text = f"{_count(kept, noun)} kept. {_count(aside, noun)} set aside in their own folder."
         if left:
-            text += f"\n{_count(left)} could not be decided and stayed where they were."
+            text += f"\n{_count(left, noun)} could not be decided and stayed where they were."
         self._done_text.setText(text)
         self._open_kept_btn.setVisible(kept > 0)
         self._pages.setCurrentIndex(1)
@@ -383,7 +384,7 @@ class FinalCheckView(theme.ThemedWidget):
         kept = [p for p in self._pending if p.verdict == Verdict.KEEP]
         aside = self._in_tab(ASIDE)
         left = len(self._pending) - len(kept) - len(aside)
-        self._headline.setText(f"Keeping {len(kept):,} of {_count(len(self._pending))}")
+        self._headline.setText(f"Keeping {len(kept):,} of {self._everything(len(self._pending))}")
         parts = [f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
         if left:
             parts.append(f"{left:,} not decided, staying where {'it is' if left == 1 else 'they are'}")
@@ -405,12 +406,18 @@ class FinalCheckView(theme.ThemedWidget):
         self._compare_btn.setEnabled(len(ids) == 1 and self._better(ids[0]) is not None)
         self._undo_btn.setEnabled(bool(self._undo))
         if len(ids) > 1:
-            text = f"{_count(len(ids))} selected. K keeps, A sets aside."
+            text = f"{len(ids):,} selected. K keeps, A sets aside."
         elif ids:
             text = f"{self._by_id[ids[0]].filename}. K keeps, A sets aside, Enter views large."
         else:
             text = "Click a photo to select it, double-click to view it large."
         self._selection_label.setText(text)
+
+    def _has_videos(self) -> bool:
+        return any(p.is_video for p in self._photos)
+
+    def _everything(self, n: int) -> str:
+        return f"{n:,} photos and videos" if n > 1 and self._has_videos() else _count(n)
 
     def _first_selected(self) -> str:
         ids = self._grid.selected_ids()

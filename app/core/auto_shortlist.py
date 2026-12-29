@@ -16,7 +16,8 @@ from typing import Iterable, Mapping, Optional
 from app.core.family import FamilyMatch, judge_family_photo
 from app.core.hashing import hamming_distance
 from app.core.models import Face, Photo, Verdict
-from app.core.scoring import is_low_quality
+from app.core.scoring import best_first, is_low_quality
+from app.core.video import ACCIDENT_SECONDS
 
 
 class Amount(Enum):
@@ -60,6 +61,7 @@ _CLOSED_EYES = 0.5
 _EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
 
 NOT_FAMILY = "None of your family in it"
+PERHAPS_FAMILY = "Somebody in it, not recognised"
 
 # A shot this close to the one it lost to was nearly a coin toss.
 _CLOSE_CALL_GAP = 0.02
@@ -81,6 +83,8 @@ def find_fault(photo: Photo) -> Optional[str]:
         if photo.brightness > 220:
             return "Too bright"
         return "Blurry"
+    if photo.is_video:
+        return "Too short, probably an accident" if photo.duration < ACCIDENT_SECONDS else None
     if photo.face_count > 0 and 0.0 < photo.face_sharpness < _SOFT_FACE:
         return "Faces blurred"
     if (0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES
@@ -177,9 +181,11 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     one more shot must never make the app quietly drop another. Unreadable files
     are left undecided so they are never moved unseen.
     """
-    photos = list(photos)
+    everything = list(photos)
+    photos = [p for p in everything if not p.is_video]
     rules = _RULES[amount]
-    result: dict[str, Suggestion] = {}
+    outings = {p.event_id for p in everything if family is not None and p.exif_datetime and p.id in family}
+    result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None})
     moments = _Moments(rules)
     group_best: dict[str, Photo] = {}       # near-identical group -> its kept shot
     faulty: list[tuple[Photo, str]] = []
@@ -247,6 +253,40 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
 
     if rules.drop_below > 0.0:
         _drop_weakest(ranked, result, rules.drop_below)
+    return result
+
+
+def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMatch]],
+                    outings: set[str]) -> dict[str, Suggestion]:
+    """Keep every video but copies, accidents, those that show nothing and, with `family`,
+    those without them. Which of two different videos is better is for the user to say.
+
+    In a video people are often far away or turned round. If somebody unknown is in one
+    taken on an outing (event) the family was on, the user is asked to look.
+    """
+    result: dict[str, Suggestion] = {}
+    kept: dict[str, Photo] = {}     # group, or content -> the copy that is kept
+    for video in sorted(videos, key=best_first):
+        if video.sharpness <= 0.0 and video.brightness <= 0.0:
+            result[video.id] = Suggestion(Verdict.REVIEW, "Can't be read", check=True)
+            continue
+        better = kept.get(video.sha256 or "") or kept.get(video.cluster_id or "")
+        match = family.get(video.id) if family is not None else None
+        if better is not None:
+            reason = "Exact copy" if video.sha256 and video.sha256 == better.sha256 else "Smaller copy of a video"
+            result[video.id] = Suggestion(Verdict.ARCHIVE, reason, better_photo_id=better.id)
+            continue
+        kept.update({key: video for key in (video.sha256, video.cluster_id) if key})
+        fault = find_fault(video)
+        if family is not None and match is None:
+            perhaps = bool(video.faces) and video.event_id in outings and not fault
+            result[video.id] = Suggestion(Verdict.ARCHIVE, PERHAPS_FAMILY if perhaps else NOT_FAMILY, check=perhaps)
+        elif fault:
+            result[video.id] = Suggestion(Verdict.ARCHIVE, fault, check=True)
+        elif match is not None and not match.sure:
+            result[video.id] = Suggestion(Verdict.KEEP, "May be your family", check=True)
+        else:
+            result[video.id] = Suggestion(Verdict.KEEP, "Video")
     return result
 
 

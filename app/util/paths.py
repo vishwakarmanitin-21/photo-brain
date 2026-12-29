@@ -24,6 +24,13 @@ SKIP_DIRS = frozenset({PHOTOBRAIN_DIR, *OUTPUT_FOLDERS})
 SUPPORTED_EXTENSIONS = frozenset({
     ".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif",
 })
+VIDEO_EXTENSIONS = frozenset({
+    ".mp4", ".mov", ".m4v", ".3gp", ".mts", ".m2ts", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg", ".webm",
+})
+
+
+def is_video(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
 
 
 def get_photobrain_dir(source_folder: str) -> str:

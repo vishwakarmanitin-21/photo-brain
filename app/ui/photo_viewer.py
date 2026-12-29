@@ -12,11 +12,12 @@ import math
 import os
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout
 
 from app.core.models import Photo, Verdict
+from app.core.video import length_text
 from app.ui import theme
 from app.ui.face_marks import face_marks
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
@@ -32,10 +33,16 @@ _KEY_VERDICT = {
 }
 SCREEN_CACHE = 7   # screen-sized decodes kept (current + neighbours)
 PREFETCH = (1, -1, 2)
+SKIP_MS = 5000
 
 VIEWER_HELP = ("←/→ previous/next  ·  K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  "
                "Space or double-click: fit ↔ 100%  ·  wheel or +/−: zoom  ·  drag: pan  ·  "
                "F: show faces  ·  O: open in Windows  ·  Esc: back to the grid")
+
+
+VIDEO_HELP = ("Space or double-click: play and pause  ·  , and . : 5 seconds back or on  ·  ←/→ previous/next  ·  "
+              "K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  O: open in Windows  ·  "
+              "Esc: back to the grid")
 
 
 class _Loaded(QObject):
@@ -48,8 +55,8 @@ class _Load(QRunnable):
         self.photo, self.kind, self.max_px, self.relay = photo, kind, max_px, relay
 
     def run(self):
-        path = self.photo.filepath
-        image = load_full_image(path) if self.kind == "full" else load_bounded_image(path, self.max_px)
+        path, at = self.photo.filepath, self.photo.picture_at
+        image = load_full_image(path, at) if self.kind == "full" else load_bounded_image(path, self.max_px, at)
         try:
             self.relay.done.emit(self.photo.id, self.kind, image)
         except RuntimeError:
@@ -83,6 +90,13 @@ class PhotoViewer(QDialog):
         self._verdict.setStyleSheet("font-size: 14px; font-weight: bold;")
         self._zoom_label = QLabel()
         top.addWidget(self._title, 1)
+        self._play_btn = QPushButton("▶  Play video")
+        theme.style_primary(self._play_btn)
+        self._play_btn.setFocusPolicy(Qt.NoFocus)
+        self._play_btn.setAutoDefault(False)
+        self._play_btn.clicked.connect(self._play)
+        top.addWidget(self._play_btn)
+        top.addSpacing(16)
         top.addWidget(self._verdict)
         top.addSpacing(16)
         top.addWidget(self._zoom_label)
@@ -90,10 +104,14 @@ class PhotoViewer(QDialog):
         self._view = ZoomPanView()
         self._view.view_changed.connect(lambda *_: self._update_zoom_label())
         self._view.wants_full_resolution.connect(self._load_full_for_current)
-        layout.addWidget(self._view, 1)
-        help_label = QLabel(VIEWER_HELP)
-        help_label.setStyleSheet("color: gray; font-size: 11px;")
-        layout.addWidget(help_label)
+        self._view.installEventFilter(self)
+        self._video = None      # made when the first video is played
+        self._body = QStackedWidget()
+        self._body.addWidget(self._view)
+        layout.addWidget(self._body, 1)
+        self._help = QLabel()
+        self._help.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(self._help)
 
         screen = (parent.screen() if parent is not None else None)
         if screen is not None:
@@ -120,6 +138,8 @@ class PhotoViewer(QDialog):
 
     def _natural_size(self, photo: Photo) -> QSize:
         if photo.id not in self._natural:
+            if photo.is_video:
+                return self._screen_images[photo.id].size()     # shown as large as it is
             self._natural[photo.id] = upright_size(photo.filepath)
         return self._natural[photo.id]
 
@@ -139,8 +159,51 @@ class PhotoViewer(QDialog):
             self._view.set_image(image, self._natural_size(current), keep_view=True)
 
     def _load_full_for_current(self):
-        if not self._view.loaded_is_full_resolution():
+        if not self._view.loaded_is_full_resolution() and not self.current_photo().is_video:
             self._request(self.current_photo(), "full")
+
+    # ── playing a video ──
+    def _play(self):
+        """Play the current video, or pause it."""
+        if self._is_playing():
+            self._video.toggle()
+            return
+        if self._video is None:
+            from app.ui.video_pane import VideoPane     # the player is only loaded when needed
+            self._video = VideoPane()
+            self._video.failed.connect(self._cannot_play)
+            self._body.addWidget(self._video)
+        self._body.setCurrentWidget(self._video)
+        self._play_btn.hide()
+        self._video.play(self.current_photo().filepath)
+
+    def _is_playing(self) -> bool:
+        return self._video is not None and self._body.currentWidget() is self._video
+
+    def _stop_video(self):
+        if self._video is not None:
+            self._video.close_file()
+        self._body.setCurrentWidget(self._view)
+
+    def _cannot_play(self):
+        self._stop_video()
+        self._play_btn.show()
+        self._open_in_windows()
+
+    def _open_in_windows(self):
+        path = self.current_photo().filepath
+        if os.path.isfile(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def eventFilter(self, watched, event):
+        if watched is self._view and event.type() == QEvent.MouseButtonDblClick and self.current_photo().is_video:
+            self._play()
+            return True
+        return super().eventFilter(watched, event)
+
+    def done(self, result):
+        self._stop_video()
+        super().done(result)
 
     # ── display ──
     def _toggle_faces(self):
@@ -152,6 +215,9 @@ class PhotoViewer(QDialog):
 
     def _show_current(self):
         photo = self.current_photo()
+        self._stop_video()
+        self._play_btn.setVisible(photo.is_video)
+        self._help.setText(VIDEO_HELP if photo.is_video else VIEWER_HELP)
         self._mark_faces()
         cached = self._screen_images.get(photo.id)
         if cached is not None and not cached.isNull():
@@ -170,8 +236,8 @@ class PhotoViewer(QDialog):
     def _update_info(self):
         photo = self.current_photo()
         quality = max(0, min(100, round((photo.quality_score or 0) * 100)))
-        self._title.setText(f"{self._index + 1} of {len(self._photos)}   ·   {photo.filename}"
-                            f"   ·   Quality {quality}/100")
+        about = f"Video, {length_text(photo.duration)}" if photo.is_video else f"Quality {quality}/100"
+        self._title.setText(f"{self._index + 1} of {len(self._photos)}   ·   {photo.filename}   ·   {about}")
         color = _VERDICT_COLOR[photo.verdict]
         reason = self._reason_for(photo)
         self._verdict.setText(theme.VERDICT_LABEL[photo.verdict] + (f": {reason}" if reason else ""))
@@ -214,6 +280,10 @@ class PhotoViewer(QDialog):
             self._go(-len(self._photos))
         elif key == Qt.Key_End:
             self._go(len(self._photos))
+        elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) and self.current_photo().is_video:
+            self._play()
+        elif key in (Qt.Key_Comma, Qt.Key_Period) and self._is_playing():
+            self._video.skip(-SKIP_MS if key == Qt.Key_Comma else SKIP_MS)
         elif key in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
             self._view.toggle_fit_actual()
             self._update_zoom_label()
@@ -228,8 +298,6 @@ class PhotoViewer(QDialog):
         elif key == Qt.Key_F:
             self._toggle_faces()
         elif key == Qt.Key_O:
-            path = self.current_photo().filepath
-            if os.path.isfile(path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            self._open_in_windows()
         else:
             super().keyPressEvent(event)  # Esc closes

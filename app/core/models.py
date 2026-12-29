@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional
 
+from app.util.paths import is_video
+
 
 class Verdict(Enum):
     KEEP = "KEEP"
@@ -43,10 +45,12 @@ class Face:
     eyes_open: Optional[float] = None   # None = its features could not be read
     smile: Optional[float] = None
     frontal: Optional[float] = None
+    at: float = 0.0                     # seconds into a video; 0 in a photo
 
 
 @dataclass
 class Photo:
+    """A photo, or a video: then its best frame stands for it."""
     id: str
     filepath: str
     filename: str
@@ -77,6 +81,19 @@ class Photo:
     face_prints: bytes = field(default=b"", repr=False, compare=False)
     exif_datetime: Optional[str] = None
     event_id: Optional[str] = None
+    duration: float = 0.0           # of a video, in seconds
+    still_at: float = 0.0           # where in a video the frame shown for it is
+    # Fingerprints of more of a video's frames, only on their way to the grouping.
+    other_hashes: tuple[str, ...] = field(default=(), repr=False, compare=False)
+
+    @property
+    def is_video(self) -> bool:
+        return is_video(self.filepath)
+
+    @property
+    def picture_at(self) -> Optional[float]:
+        """For opening its picture: seconds into a video, None for a photo."""
+        return self.still_at if self.is_video else None
 
 
 @dataclass

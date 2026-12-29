@@ -16,6 +16,7 @@ from typing import Callable, Optional
 from PIL import Image, ImageOps
 
 from app.core.models import Photo
+from app.core.video import read_frame
 # Register HEIF/HEIC with Pillow before any decode (FEAT-02).
 from app.core import image_formats  # noqa: F401
 
@@ -49,7 +50,7 @@ def _draft_size(size: tuple[int, int], max_dim: int) -> tuple[int, int]:
     return max(1, math.ceil(w * scale)), max(1, math.ceil(h * scale))
 
 
-def _open_for_display(filepath: str, max_dim: int) -> Image.Image:
+def _open_for_display(filepath: str, max_dim: int, at: Optional[float] = None) -> Image.Image:
     """Decode a photo for an on-screen copy at most max_dim on its long side.
 
     * `draft()` lets the JPEG decoder decode at 1/2, 1/4 or 1/8 scale (never
@@ -58,7 +59,16 @@ def _open_for_display(filepath: str, max_dim: int) -> Image.Image:
       phone photos (PERF-08).
     * `exif_transpose` shows the photo the way the camera intended (UX-16).
       Only the cached copy is rotated; the original file is never touched.
+
+    `at`: seconds into a video, whose frame there is shown.
     """
+    if at is not None:
+        frame = read_frame(filepath, at)
+        if frame is None:
+            raise ValueError("no picture could be read from this video")
+        picture = Image.fromarray(frame[:, :, ::-1])
+        picture.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+        return picture
     img = Image.open(filepath)
     img.draft("RGB", _draft_size(img.size, max_dim))
     upright = ImageOps.exif_transpose(img)
@@ -91,7 +101,7 @@ class ThumbnailCache:
         if os.path.isfile(dest):
             return dest
         try:
-            img = _open_for_display(photo.filepath, max(THUMB_SIZE))
+            img = _open_for_display(photo.filepath, max(THUMB_SIZE), photo.picture_at)
             img.save(dest, "JPEG", quality=THUMB_QUALITY)
             return dest
         except Exception as e:
@@ -151,7 +161,7 @@ class PreviewCache:
             return dest
         temp_path = f"{dest}.{threading.get_ident()}.tmp"
         try:
-            image = _open_for_display(photo.filepath, display_size)
+            image = _open_for_display(photo.filepath, display_size, photo.picture_at)
             image.save(temp_path, format="JPEG", quality=PREVIEW_QUALITY)
             os.replace(temp_path, dest)
             return dest

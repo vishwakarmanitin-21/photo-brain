@@ -44,6 +44,8 @@ a = Analysis(
         'PySide6.QtWidgets',
         'PySide6.QtCore',
         'PySide6.QtGui',
+        'PySide6.QtMultimedia',         # plays videos (FEAT-13)
+        'PySide6.QtMultimediaWidgets',
     ],
     hookspath=[],
     hooksconfig={},

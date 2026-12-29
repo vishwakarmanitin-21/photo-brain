@@ -15,15 +15,20 @@ guarantees:
 `load_bounded_image` returns a QImage and is safe to call from worker threads;
 convert to QPixmap on the UI thread.
 """
+from typing import Optional
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 
 from app.core.thumbnails import _draft_size
+from app.core.video import read_frame
 
 
-def load_bounded_image(filepath: str, max_dim: int) -> QImage:
+def load_bounded_image(filepath: str, max_dim: int, at: Optional[float] = None) -> QImage:
     """Decode `filepath` scaled to fit within max_dim x max_dim, upright.
-    Returns a null QImage on failure."""
+    `at`: seconds into a video, for its picture there. Returns a null QImage on failure."""
+    if at is not None:
+        return _load_frame(filepath, max_dim, at)
     reader = QImageReader(filepath)
     reader.setAutoTransform(True)
     size = reader.size()  # stored (pre-rotation) size; scaling keeps its aspect
@@ -35,10 +40,21 @@ def load_bounded_image(filepath: str, max_dim: int) -> QImage:
     return _load_via_pil(filepath, max_dim)
 
 
-def load_bounded_pixmap(filepath: str, max_dim: int) -> QPixmap:
+def load_bounded_pixmap(filepath: str, max_dim: int, at: Optional[float] = None) -> QPixmap:
     """UI-thread convenience wrapper around load_bounded_image."""
-    image = load_bounded_image(filepath, max_dim)
+    image = load_bounded_image(filepath, max_dim, at)
     return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
+
+
+def _load_frame(filepath: str, max_dim: int, at: float) -> QImage:
+    frame = read_frame(filepath, at)
+    if frame is None:
+        return QImage()
+    h, w = frame.shape[:2]
+    image = QImage(frame.tobytes(), w, h, 3 * w, QImage.Format_BGR888).copy()
+    if max(h, w) > max_dim:
+        image = image.scaled(max_dim, max_dim, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return image
 
 
 def _load_via_pil(filepath: str, max_dim: int) -> QImage:
@@ -85,6 +101,6 @@ def upright_size(filepath: str):
         return QSize()
 
 
-def load_full_image(filepath: str) -> QImage:
+def load_full_image(filepath: str, at: Optional[float] = None) -> QImage:
     """The whole photo at full resolution, upright (for 100% viewing)."""
-    return load_bounded_image(filepath, 1 << 20)
+    return load_bounded_image(filepath, 1 << 20, at)

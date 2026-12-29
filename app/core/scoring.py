@@ -226,12 +226,24 @@ KEEP_GAP = 0.05
 LOW_QUALITY_THRESHOLD = 0.25
 
 
+# A video is softer than a photo and may show a sunset or a night: of 27 good ones the
+# softest measured 6 and the darkest 46. Only what plainly shows nothing is called poor.
+_VIDEO_SOFT, _VIDEO_DARK, _VIDEO_BRIGHT = 3.0, 25.0, 240.0
+
+
+def best_first(photo: Photo) -> tuple:
+    """Sort key within a group. Copies of a video differ only in how much is left of it."""
+    return (-photo.file_size if photo.is_video else -photo.quality_score, photo.filepath)
+
+
 def is_low_quality(photo: Photo) -> bool:
     """True if a scoreable photo sits below the low-quality bar — clearly
     blurry, or too dark/bright to be usable. Applies whether the photo stands
     alone or sits inside a duplicate/similar group. Unscoreable (unreadable)
     photos are not "low quality"; they are handled separately as REVIEW."""
     scoreable = photo.sharpness > 0.0 or photo.brightness > 0.0
+    if photo.is_video:
+        return scoreable and (photo.sharpness < _VIDEO_SOFT or not _VIDEO_DARK <= photo.brightness <= _VIDEO_BRIGHT)
     # Without a face the score is stretched to stay comparable with people photos;
     # the bar moves with it, so the same photos count as junk.
     bar = LOW_QUALITY_THRESHOLD * (_NO_FACE_FACTOR if photo.face_count == 0 else 1.0)
@@ -299,8 +311,8 @@ def suggest_verdicts(
                 p.verdict = Verdict.KEEP
         return photos
 
-    # Sort by quality_score desc, then filepath asc for deterministic tiebreak
-    ranked = sorted(photos, key=lambda p: (-p.quality_score, p.filepath))
+    # Best first, then filepath asc for deterministic tiebreak
+    ranked = sorted(photos, key=best_first)
 
     # Is there a genuinely usable frame here at all? The top-ranked photo is
     # the group's best; if even that is a scoreable-but-low-quality frame, the

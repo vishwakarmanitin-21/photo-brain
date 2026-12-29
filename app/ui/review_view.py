@@ -18,7 +18,8 @@ from PySide6.QtGui import (
 )
 
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
-from app.core.scoring import is_low_quality
+from app.core.scoring import best_first, is_low_quality
+from app.core.video import length_text
 from app.ui.dialogs import ShortcutsHelpDialog, run_with_progress
 from app.core.auto_shortlist import Suggestion, explain
 from app.ui.compare_dialog import CompareDialog
@@ -507,6 +508,8 @@ class ThumbnailWidget(QFrame):
 
         # Filename
         name = self.photo.filename
+        if self.photo.is_video:
+            name = f"▶ {length_text(self.photo.duration)}  {name}"
         if len(name) > 22:
             name = name[:10] + "..." + name[-9:]
         name_label = QLabel(name)
@@ -1528,7 +1531,7 @@ class ReviewView(QWidget):
         # "Best in group" cue, only when there is a genuine choice. Same ordering
         # the verdict ranking uses, so 'Best' marks the photo kept first.
         self._best_photo_id = min(
-            photos, key=lambda p: (-p.quality_score, p.filepath)).id if len(photos) > 1 else None
+            photos, key=best_first).id if len(photos) > 1 else None
         self._grid.show_tiles(list(self._photo_of), card_size(self._current_display_size))
         self._request_previews()
 
@@ -1598,7 +1601,7 @@ class ReviewView(QWidget):
         # Decode downscaled to the overlay size — loading a full 12–48MP
         # original mid-mouse-move would freeze the grid.
         needed = min(HOVER_PREVIEW_MAX, screen_pixels(self, HOVER_PREVIEW_SIZE))
-        pixmap = load_bounded_pixmap(photo.filepath, needed)
+        pixmap = load_bounded_pixmap(photo.filepath, needed, photo.picture_at)
         if pixmap.isNull():
             return
 
@@ -2365,7 +2368,7 @@ class ReviewView(QWidget):
             members = self._cluster_photos.get(c.id, [])
             if not members:
                 continue
-            ranked = sorted(members, key=lambda p: (-p.quality_score, p.filepath))
+            ranked = sorted(members, key=best_first)
             for i, p in enumerate(ranked):
                 plan.append((p, Verdict.KEEP if i == 0 else Verdict.ARCHIVE))
         return plan
