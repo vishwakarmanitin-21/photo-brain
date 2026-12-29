@@ -11,7 +11,7 @@ from send2trash import send2trash
 from app.core.models import Photo, Verdict, DupType, ApplyLogEntry
 from app.core.session_store import SessionStore
 from app.util.paths import (
-    KEEP_FOLDER, DUPLICATES_FOLDER, SET_ASIDE_FOLDER, OUTPUT_FOLDERS,
+    KEEP_FOLDER, DUPLICATES_FOLDER, NOT_PHOTOS_FOLDER, SET_ASIDE_FOLDER, OUTPUT_FOLDERS,
     get_output_dir, get_log_dir, resolve_collision,
     extended_path, move_no_overwrite, copy_no_overwrite,
 )
@@ -209,6 +209,8 @@ class FileOperator:
         if photo.verdict == Verdict.KEEP:
             return KEEP_FOLDER
 
+        if photo.clutter > 0:
+            return NOT_PHOTOS_FOLDER
         return DUPLICATES_FOLDER if photo.dup_type == DupType.EXACT else SET_ASIDE_FOLDER
 
     def _write_logs(self, entries: list[ApplyLogEntry], timestamp: str):
@@ -266,6 +268,10 @@ class FileOperator:
                     "set_aside": sum(
                         1 for e in entries
                         if e.destination_folder == SET_ASIDE_FOLDER
+                    ),
+                    "not_photos": sum(
+                        1 for e in entries
+                        if e.destination_folder == NOT_PHOTOS_FOLDER
                     ),
                 },
             }

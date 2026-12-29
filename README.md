@@ -4,6 +4,7 @@ A local-first Windows desktop application for cleaning and organizing large batc
 
 ## Features
 
+- **Clutter apart** — lists screenshots, documents and forwarded graphics on their own, and gives them their own folder
 - **Videos too** — keeps your videos, sets aside copies, accidental ones and those that show nothing, and plays them in the app
 - **Duplicate Detection** — finds exact duplicates (SHA256) and near-duplicates (perceptual hash)
 - **Quality Scoring** — judges focus, light, faces, open eyes and smiles. It does not judge composition or beauty
@@ -110,6 +111,7 @@ PhotoBrain opens on its own result. Nothing has moved yet.
 
 - **Worth a look** — the decisions it is least sure of, each beside the shot it kept instead. Often this is all you need to check.
 - **Keeping** and **Setting aside** — everything else, with the reason under each photo ("Best of its moment", "Better shot kept", "Eyes closed", "Faces blurred"…).
+- **Not photos** — screenshots, photographed or scanned papers, greetings and other graphics, the least certain first. The list is only there if some were found. They move to `06_NOT_PHOTOS`, because a bill or an ID card can matter. PhotoBrain recognises them by their even areas and strokes, not by reading them, so a colourful greeting or a crumpled paper may be missed.
 - **Whose photos** — *Everyone*, or *My family* to keep only the photos your family is in. The first time, PhotoBrain shows the faces it sees most and asks "Who is this?": click a relation (*Wife*, *Son*, *Mom*…), type a name, or choose *Not family* or *Skip*. You can also just click people without naming them. It recognises them in the next folders, and two looks with the same name (from the side, years apart) become one person. *Name people…* opens this again. Photos are then judged by how *they* look, not by strangers in the crowd. A photo they *may* be in is kept and shown under *Worth a look*, never silently set aside.
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
@@ -299,9 +301,10 @@ photo-brain/
       ranking_eval.py           # Ranking scorecard: moments, labels, metrics, baseline gate
       faces.py                  # Face detection (whole photo + tiles) + expression analysis (mediapipe)
       events.py                 # EXIF date/time extraction + event grouping
+      clutter.py                # Tells screenshots, documents and graphics from photos
       video.py                  # Frames, length, date and fingerprints of a video
       thumbnails.py             # Thumbnail cache management
-      session_store.py          # SQLite persistence layer (schema v12)
+      session_store.py          # SQLite persistence layer (schema v13)
       people.py                 # Tells people apart: groups the faces of a folder
       family.py                 # Which photos the family is in, and how they look there
       known_people.py           # Remembers the family on this PC, and forgets it
@@ -338,6 +341,7 @@ your-photos/
   03_KEEP/              # Output: kept photos
   04_DUPLICATES/        # Output: exact copies of a kept photo
   05_SET_ASIDE/         # Output: weaker shots and low-quality photos
+  06_NOT_PHOTOS/        # Output: screenshots, documents and graphics
 ```
 
 ## Supported Formats

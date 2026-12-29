@@ -32,10 +32,10 @@ Strict separation:
 
 ## Current Status
 
-- Schema version: **12** (v11 adds `face_prints`: what tells people apart; private, never log or export it. v12 adds a video's length and the frame shown for it)
+- Schema version: **13** (v11 adds `face_prints`: what tells people apart; private, never log or export it. v12 adds a video's length and the frame shown for it. v13 adds `clutter`: how surely a picture is no photo)
 - Videos are `Photo`s with `is_video`: open their picture with `photo.picture_at`; they are only grouped as copies, never with photos
 - Phase 1+2 complete: scan, cluster, score, review, apply, undo, face detection, EXIF events
-- Verdicts: KEEP (move to 03_KEEP), ARCHIVE (move to archive folders), DELETE (Recycle Bin — NOT reversible)
+- Verdicts: KEEP (move to 03_KEEP), ARCHIVE (move to `04_DUPLICATES`, `05_SET_ASIDE` or, for clutter, `06_NOT_PHOTOS`), DELETE (Recycle Bin — NOT reversible)
 
 ## Key Technical Rules
 

@@ -16,7 +16,7 @@ from app.core.models import (
 
 log = logging.getLogger("photobrain.session_store")
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS session (
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS photos (
     event_id TEXT,
     duration REAL DEFAULT 0.0,
     still_at REAL DEFAULT 0.0,
+    clutter REAL DEFAULT 0.0,
     FOREIGN KEY (session_id) REFERENCES session(id)
 );
 
@@ -207,6 +208,12 @@ MIGRATION_V10_TO_V11 = [
 MIGRATION_V11_TO_V12 = [
     "ALTER TABLE photos ADD COLUMN duration REAL DEFAULT 0.0",
     "ALTER TABLE photos ADD COLUMN still_at REAL DEFAULT 0.0",
+]
+
+
+# Migration from v12 to v13: screenshots, pages and graphics (FEAT-11)
+MIGRATION_V12_TO_V13 = [
+    "ALTER TABLE photos ADD COLUMN clutter REAL DEFAULT 0.0",
 ]
 
 
@@ -382,6 +389,17 @@ class SessionStore:
                     if "duplicate column" not in str(e).lower():
                         log.warning("Migration statement failed: %s", e)
             self._conn.commit()
+            version = 12
+
+        if version == 12:
+            log.info("Migrating database from v12 to v13 (add clutter)")
+            for sql in MIGRATION_V12_TO_V13:
+                try:
+                    self._conn.execute(sql)
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e).lower():
+                        log.warning("Migration statement failed: %s", e)
+            self._conn.commit()
 
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         self._conn.commit()
@@ -487,8 +505,8 @@ class SessionStore:
                     scan_order, face_count, face_area_ratio, face_distance,
                     eyes_open_score, smile_score, subject_isolation,
                     expression_naturalness, head_pose_frontal,
-                    face_sharpness, faces, exif_datetime, event_id, duration, still_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    face_sharpness, faces, exif_datetime, event_id, duration, still_at, clutter)
+                   VALUES (?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 [
                     (p.id, session_id, p.filepath, p.filename, p.file_size,
                      p.sha256, p.phash, p.sharpness, p.brightness, p.quality_score,
@@ -498,7 +516,7 @@ class SessionStore:
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
                      p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id,
-                     p.duration, p.still_at)
+                     p.duration, p.still_at, p.clutter)
                     for p in photos
                 ],
             )
@@ -593,7 +611,7 @@ class SessionStore:
                    face_distance=?, eyes_open_score=?, smile_score=?,
                    subject_isolation=?, expression_naturalness=?, head_pose_frontal=?,
                    face_sharpness=?, faces=?, exif_datetime=?, event_id=?,
-                   duration=?, still_at=?
+                   duration=?, still_at=?, clutter=?
                    WHERE id=?""",
                 [
                     (p.sha256, p.phash, p.sharpness, p.brightness,
@@ -603,7 +621,7 @@ class SessionStore:
                      p.eyes_open_score, p.smile_score, p.subject_isolation,
                      p.expression_naturalness, p.head_pose_frontal,
                      p.face_sharpness, _faces_to_text(p.faces), p.exif_datetime, p.event_id,
-                     p.duration, p.still_at, p.id)
+                     p.duration, p.still_at, p.clutter, p.id)
                     for p in photos
                 ],
             )
@@ -847,6 +865,7 @@ class SessionStore:
             event_id=row["event_id"],
             duration=row["duration"] or 0.0,
             still_at=row["still_at"] or 0.0,
+            clutter=row["clutter"] or 0.0,
         )
 
     @staticmethod

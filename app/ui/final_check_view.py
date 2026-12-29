@@ -28,11 +28,13 @@ _AMOUNT_TEXT = {
     Amount.BEST: ("Only the best", "Keeps only the strongest shots, at least one from every event"),
 }
 
-CHECK, KEEPING, ASIDE = "check", "keeping", "aside"
+CHECK, KEEPING, ASIDE, CLUTTER = "check", "keeping", "aside", "clutter"
 _TAB_TEXT = {
     CHECK: ("Worth a look", "The closest decisions, each beside the shot that was kept. Click a photo’s coloured button to change it."),
     KEEPING: ("Keeping", "The photos PhotoBrain would keep. Click Keep on a photo to set it aside instead."),
     ASIDE: ("Setting aside", "Repeats, copies and weaker shots. They move to a separate folder; nothing is deleted."),
+    CLUTTER: ("Not photos", "Screenshots, documents and forwarded graphics, the least certain first. They move to a folder "
+                            "of their own, 06_NOT_PHOTOS. To keep them all, press Ctrl+A and then K."),
 }
 _ASIDE_FAMILY_HINT = ("Photos without your family, repeats and weaker shots. "
                       "They move to a separate folder; nothing is deleted.")
@@ -40,6 +42,7 @@ _TAB_EMPTY = {
     CHECK: "Nothing needs a look. Press “Sort my photos” when you are ready.",
     KEEPING: "No photos are being kept yet.",
     ASIDE: "No photos are being set aside.",
+    CLUTTER: "You are keeping all of them.",
 }
 
 _NAMES_SHOWN = 4
@@ -261,9 +264,7 @@ class FinalCheckView(theme.ThemedWidget):
             self._show_done()
             return
         self._pages.setCurrentIndex(0)
-        if self._tab == CHECK and not self._in_tab(CHECK):
-            self._tab = KEEPING
-        self._show_tab(self._tab)
+        self._show_tab(self._tab if self._tab != CHECK else self._first_tab())
         self._grid.setFocus()
 
     def offer_family(self, possible: bool, nobody_recognised: bool = False) -> None:
@@ -281,7 +282,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         apply_suggestions(self._pending, self.suggestions())
         self._show_whose()
-        self._show_tab(CHECK if self._in_tab(CHECK) else KEEPING)
+        self._show_tab(self._first_tab())
         self.review_state_changed.emit()
 
     def _show_names(self, names: Iterable[str]) -> None:
@@ -345,11 +346,20 @@ class FinalCheckView(theme.ThemedWidget):
     def _reason(self, photo: Photo) -> str:
         return explain(photo, self.suggestions().get(photo.id))
 
+    def _first_tab(self) -> str:
+        """Where the user's look is needed most."""
+        return next((tab for tab in (CHECK, CLUTTER) if self._in_tab(tab)), KEEPING)
+
+    def _is_clutter(self, photo: Photo) -> bool:
+        return self.suggestions()[photo.id].clutter
+
     def _in_tab(self, tab: str) -> list[Photo]:
         if tab == KEEPING:
             return [p for p in self._pending if p.verdict == Verdict.KEEP]
-        if tab == ASIDE:
-            return [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)]
+        if tab in (ASIDE, CLUTTER):
+            found = [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)
+                     and self._is_clutter(p) == (tab == CLUTTER)]
+            return sorted(found, key=lambda p: (p.clutter, p.filepath)) if tab == CLUTTER else found
         suggestions = self.suggestions()
         return [p for p in self._pending if not p.user_override and suggestions[p.id].check]
 
@@ -382,15 +392,18 @@ class FinalCheckView(theme.ThemedWidget):
 
     def _refresh_counts(self) -> None:
         kept = [p for p in self._pending if p.verdict == Verdict.KEEP]
-        aside = self._in_tab(ASIDE)
+        weaker, clutter = self._in_tab(ASIDE), self._in_tab(CLUTTER)
+        aside = weaker + clutter
         left = len(self._pending) - len(kept) - len(aside)
         self._headline.setText(f"Keeping {len(kept):,} of {self._everything(len(self._pending))}")
         parts = [f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
         if left:
             parts.append(f"{left:,} not decided, staying where {'it is' if left == 1 else 'they are'}")
         self._subline.setText(" · ".join(parts) + ". Nothing has moved yet.")
-        for tab, count in ((CHECK, len(self._in_tab(CHECK))), (KEEPING, len(kept)), (ASIDE, len(aside))):
+        for tab, count in ((CHECK, len(self._in_tab(CHECK))), (KEEPING, len(kept)), (ASIDE, len(weaker)),
+                           (CLUTTER, len(clutter))):
             self._tab_buttons[tab].setText(f"{_TAB_TEXT[tab][0]}  {count:,}")
+        self._tab_buttons[CLUTTER].setVisible(any(self._is_clutter(p) for p in self._pending))
         for amount, button in self._amount_buttons.items():
             suggestions = self._by_amount.get(amount, {})
             keeps = sum((p.verdict if p.user_override else suggestions[p.id].verdict) == Verdict.KEEP

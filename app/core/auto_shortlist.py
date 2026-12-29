@@ -13,6 +13,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Iterable, Mapping, Optional
 
+from app.core.clutter import is_screenshot, name_clutter
 from app.core.family import FamilyMatch, judge_family_photo
 from app.core.hashing import hamming_distance
 from app.core.models import Face, Photo, Verdict
@@ -73,6 +74,7 @@ class Suggestion:
     reason: str
     check: bool = False                 # worth the user's look: the app is least sure here
     better_photo_id: Optional[str] = None   # what was kept instead
+    clutter: bool = False               # no photo at all: a screenshot, page or graphic
 
 
 def find_fault(photo: Photo) -> Optional[str]:
@@ -182,10 +184,13 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     are left undecided so they are never moved unseen.
     """
     everything = list(photos)
-    photos = [p for p in everything if not p.is_video]
+    clutter = {p.id for p in everything if _is_clutter(p, family)}
+    photos = [p for p in everything if not p.is_video and p.id not in clutter]
     rules = _RULES[amount]
     outings = {p.event_id for p in everything if family is not None and p.exif_datetime and p.id in family}
     result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None})
+    result.update({p.id: Suggestion(Verdict.ARCHIVE, name_clutter(p.filepath), clutter=True)
+                   for p in everything if p.id in clutter})
     moments = _Moments(rules)
     group_best: dict[str, Photo] = {}       # near-identical group -> its kept shot
     faulty: list[tuple[Photo, str]] = []
@@ -254,6 +259,14 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     if rules.drop_below > 0.0:
         _drop_weakest(ranked, result, rules.drop_below)
     return result
+
+
+def _is_clutter(photo: Photo, family: Optional[Mapping[str, FamilyMatch]]) -> bool:
+    """Whether this is no photo. A picture with the family in it is one, unless it is a screenshot."""
+    if photo.clutter <= 0:
+        return False
+    match = family.get(photo.id) if family is not None else None
+    return match is None or not match.sure or is_screenshot(photo.filepath)
 
 
 def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMatch]],

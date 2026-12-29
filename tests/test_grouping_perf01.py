@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from app.core.clustering import _within_time_gap, build_clusters
-from app.core.hashing import compute_phash, hamming_distance, phash_and_gray
+from app.core.hashing import compute_phash, decode_once, hamming_distance
 from app.core.models import Photo
 
 
@@ -76,7 +76,7 @@ class RotatedCopyTests(unittest.TestCase):
                 path = os.path.join(folder, f"original{tag}.jpg")
                 (scene if turn is None else scene.transpose(turn)).save(path, quality=90, exif=exif)
                 self.assertLessEqual(hamming_distance(expected, compute_phash(path)), 4, tag)
-                self.assertEqual(compute_phash(path), phash_and_gray(path)[0])
+                self.assertEqual(compute_phash(path), decode_once(path).phash)
 
 
 if __name__ == "__main__":

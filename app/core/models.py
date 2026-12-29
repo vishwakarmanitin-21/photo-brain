@@ -83,6 +83,7 @@ class Photo:
     event_id: Optional[str] = None
     duration: float = 0.0           # of a video, in seconds
     still_at: float = 0.0           # where in a video the frame shown for it is
+    clutter: float = 0.0            # how surely it is a screenshot, page or graphic; 0 = a photo
     # Fingerprints of more of a video's frames, only on their way to the grouping.
     other_hashes: tuple[str, ...] = field(default=(), repr=False, compare=False)
 

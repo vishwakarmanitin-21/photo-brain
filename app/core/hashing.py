@@ -1,7 +1,7 @@
 """Hash computation for duplicate detection."""
 import hashlib
 import logging
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import numpy as np
 from PIL import Image, ImageFile
@@ -64,15 +64,25 @@ def compute_phash(filepath: str, hash_size: int = 8) -> Optional[str]:
         return None
 
 
-def phash_and_gray(
-    filepath: str, hash_size: int = 8
-) -> tuple[Optional[str], Optional["np.ndarray"]]:
-    """Decode once → (pHash string, grayscale array), verifying integrity.
+class Decoded(NamedTuple):
+    """What one decode of a photo gives; nothing but Nones if it can't be read."""
+    phash: Optional[str] = None
+    gray: Optional[np.ndarray] = None
+    small: Optional[np.ndarray] = None      # in colour, at most _SMALL pixels long or a little more
+    from_camera: bool = False               # it says which camera took it
+
+
+_CAMERA_MAKE = 0x010F
+_SMALL = 1024
+
+
+def decode_once(filepath: str, hash_size: int = 8) -> Decoded:
+    """Everything the scan needs from the pixels, verifying integrity.
 
     pHash and quality scoring both need the decoded image; computing them
     from a single decode halves the per-photo decode cost, the dominant
     time on large libraries. Truncated loading is disabled so a damaged
-    file raises here and comes back (None, None) — unhashable and
+    file raises here and comes back empty — unhashable and
     unscoreable — instead of yielding partial pixels. PIL 'L' uses the
     same ITU-R 601 luma weights as OpenCV, so sharpness/brightness match.
     """
@@ -83,10 +93,12 @@ def phash_and_gray(
             img.load()  # full decode; raises on truncation
             gray = img.convert("L")
             phash = _upright_phash(img, gray, hash_size)
-            return phash, np.asarray(gray)
+            small = img.convert("RGB") if img.mode not in ("RGB", "L") else img
+            small = small.reduce(max(1, max(small.size) // _SMALL)).convert("RGB")
+            return Decoded(phash, np.asarray(gray), np.asarray(small), bool(img.getexif().get(_CAMERA_MAKE)))
     except Exception as e:
         log.warning("Cannot fingerprint/score %s: %s", filepath, e)
-        return None, None
+        return Decoded()
     finally:
         ImageFile.LOAD_TRUNCATED_IMAGES = previous
 

@@ -252,6 +252,7 @@ class ApplyConfirmDialog(QDialog):
         self, keep: int, archive: int, delete: int, review: int, parent=None,
         last_copy_delete_count: int = 0,
         keep_bytes: int = 0, archive_bytes: int = 0, delete_bytes: int = 0,
+        not_photos: int = 0, noun: str = "photo",
     ):
         super().__init__(parent)
         self.setWindowTitle("Sort Photos")
@@ -269,7 +270,7 @@ class ApplyConfirmDialog(QDialog):
 
         def photos(count: int, size: int) -> str:
             total = f" ({_format_bytes(size)})" if size else ""
-            return f"{count:,} photo{'' if count == 1 else 's'}{total}"
+            return f"{count:,} {noun}{'' if count == 1 else 's'}{total}"
 
         line("Sort your photos now?", theme.TITLE_PT - 4, bold=True)
         layout.addSpacing(4)
@@ -277,6 +278,9 @@ class ApplyConfirmDialog(QDialog):
             line(f"Keep: {photos(keep, keep_bytes)}, moved to the folder 03_KEEP")
         if archive > 0:
             line(f"Set aside: {photos(archive, archive_bytes)}, moved to 05_SET_ASIDE (exact copies to 04_DUPLICATES)")
+        if not_photos > 0:
+            line(f"{not_photos:,} of them {'is a screenshot, document or graphic: that goes' if not_photos == 1 else 'are screenshots, documents and graphics: those go'}"
+                 " to 06_NOT_PHOTOS", soft=True)
         if delete > 0:
             line(f"Recycle Bin: {photos(delete, delete_bytes)}", bold=True)
         if review > 0:

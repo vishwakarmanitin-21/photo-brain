@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Optional
 
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
-from app.core.hashing import compute_sha256, compute_phash, phash_and_gray
+from app.core.clutter import clutter_certainty
+from app.core.hashing import compute_sha256, compute_phash, decode_once
 from app.core.scoring import (
     score_photo, suggest_verdicts, rescore_with_faces, effective_keep_count,
     best_first, compute_quality_score, score_lost_faces,
@@ -85,22 +86,17 @@ def compute_hashes(
     return photos
 
 
-def _fingerprint_score_one(filepath: str) -> tuple:
-    """One decode → (phash, sharpness, brightness, quality). The unit of
-    parallel work for fingerprint_and_score."""
-    phash, gray = phash_and_gray(filepath)
-    if gray is None:
-        return phash, 0.0, 0.0, 0.0
-    sharpness = frame_sharpness(gray)
-    brightness = float(gray.mean())
-    return phash, sharpness, brightness, compute_quality_score(sharpness, brightness)
-
-
 def _look_at(filepath: str) -> dict:
     """The fields of a Photo that one look at the file gives."""
     if not is_video(filepath):
-        phash, sharpness, brightness, quality = _fingerprint_score_one(filepath)
-        return dict(phash=phash, sharpness=sharpness, brightness=brightness, quality_score=quality)
+        seen = decode_once(filepath)
+        if seen.gray is None:
+            return _UNREADABLE
+        sharpness, brightness = frame_sharpness(seen.gray), float(seen.gray.mean())
+        return dict(
+            phash=seen.phash, sharpness=sharpness, brightness=brightness,
+            quality_score=compute_quality_score(sharpness, brightness),
+            clutter=clutter_certainty(filepath, seen.small, seen.from_camera))
     look = video.look_into(filepath)
     if look is None:
         return _UNREADABLE

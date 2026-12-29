@@ -668,6 +668,8 @@ class MainWindow(QMainWindow):
             keep_count, archive_count, delete_count, review_count, self,
             last_copy_delete_count=len(find_last_copy_deletions(photos)),
             keep_bytes=kb, archive_bytes=ab, delete_bytes=db,
+            not_photos=sum(p.verdict == Verdict.ARCHIVE and p.clutter > 0 for p in photos),
+            noun="file" if any(p.is_video for p in photos) else "photo",
         )
         if dialog.exec() != QDialog.Accepted:
             return
@@ -805,6 +807,8 @@ class MainWindow(QMainWindow):
             keep_count, archive_count, delete_count, review_count, self,
             last_copy_delete_count=len(find_last_copy_deletions(photos)),
             keep_bytes=kb, archive_bytes=ab, delete_bytes=db,
+            not_photos=sum(p.verdict == Verdict.ARCHIVE and p.clutter > 0 for p in photos),
+            noun="file" if any(p.is_video for p in photos) else "photo",
         )
         if dialog.exec() != QDialog.Accepted:
             return

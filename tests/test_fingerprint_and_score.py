@@ -4,7 +4,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from app.core.hashing import compute_phash, phash_and_gray
+from app.core.hashing import compute_phash, decode_once
 from app.core.models import Photo, Verdict
 from app.core.scanner import fingerprint_and_score, compute_hashes
 from app.core.scoring import score_photo
@@ -75,8 +75,8 @@ class FingerprintAndScoreTests(unittest.TestCase):
             self.assertIsNotNone(by_name["ok.jpg"].phash)
             self.assertGreater(by_name["ok.jpg"].quality_score, 0.0)
 
-    def test_phash_and_gray_returns_none_on_missing_file(self):
-        ph, gray = phash_and_gray("C:/nope/missing.jpg")
+    def test_decode_once_returns_none_on_missing_file(self):
+        ph, gray, *_ = decode_once("C:/nope/missing.jpg")
         self.assertIsNone(ph)
         self.assertIsNone(gray)
 
