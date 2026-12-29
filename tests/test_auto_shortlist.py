@@ -51,6 +51,18 @@ class MomentTests(unittest.TestCase):
                   _photo("c", None, 0.6)]
         self.assertEqual({"a", "c"}, _kept(photos))
 
+    def test_undated_whatsapp_pictures_group_by_their_order(self):
+        def sent(number, day="20211010", look=LOOK_A, score=0.6, at=None):
+            photo = _photo(f"IMG-{day}-WA{number:04}", at, score, look)
+            return photo
+
+        first = sent(47, score=0.8)
+        self.assertEqual({first.id}, _kept([first, sent(49, look=LOOK_A2)]))
+        self.assertEqual(first.id, suggest([first, sent(49)])["IMG-20211010-WA0049"].better_photo_id)
+        for other in (sent(58), sent(49, day="20211011"), sent(49, look="ff00ff00ff0f00ff"), sent(49, look=""),
+                      sent(49, at=0)):      # too far, another day, too different, unreadable, has its own time
+            self.assertEqual({first.id, other.id}, _kept([first, other]), other)
+
     def test_exact_copy_says_so(self):
         photos = [_photo("a", 0, sha256="same", cluster_id="g"), _photo("b", 0, sha256="same", cluster_id="g")]
         self.assertEqual("Exact copy", suggest(photos)["b"].reason)

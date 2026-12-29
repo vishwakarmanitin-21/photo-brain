@@ -8,6 +8,7 @@ It leans on what the app judges well: repeats of one moment, missed focus, shut
 eyes, unusable exposure. The overall score only chooses between shots of the same
 moment, except at the strictest level.
 """
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -47,6 +48,13 @@ _RULES = {
     Amount.BALANCED: _Rules(window_seconds=60, alike=22, alike_later=16, drop_faulty=True, drop_below=0.0),
     Amount.BEST: _Rules(window_seconds=120, alike=64, alike_later=64, drop_faulty=True, drop_below=0.5),
 }
+
+# WhatsApp removes the time from a picture, but its name gives the day and the order of
+# sending. Set by eye on 446 of them: all 14 pairs within these limits were repeats,
+# while 3 of the 5 further apart in number, and most that look less alike, were not.
+_SENT_NAME = re.compile(r"^IMG-(\d{8})-WA(\d+)", re.IGNORECASE)
+_SENT_NEAR = 10         # numbers apart
+_SENT_ALIKE = 16
 
 # On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
 _SOFT_FACE = 13.0
@@ -142,19 +150,34 @@ def _taken_at(photo: Photo) -> Optional[float]:
     return (taken - datetime(1970, 1, 1)).total_seconds()
 
 
+def _sent_as(photo: Photo) -> Optional[tuple[str, int]]:
+    """The day a picture without a time was sent, and its number that day."""
+    name = _SENT_NAME.match(photo.filename)
+    return (name[1], int(name[2])) if name else None
+
+
 class _Moments:
     """The kept shot of every moment, findable by time without comparing them all."""
 
     def __init__(self, rules: _Rules):
         self._rules = rules
         self._by_slot: dict[int, list[tuple[float, Photo]]] = {}
+        self._by_day: dict[str, list[tuple[int, Photo]]] = {}      # sent pictures without a time
 
-    def add(self, photo: Photo, taken: float) -> None:
+    def add(self, photo: Photo) -> None:
+        taken, sent = _taken_at(photo), _sent_as(photo)
+        if taken is None:
+            if sent is not None:
+                self._by_day.setdefault(sent[0], []).append((sent[1], photo))
+            return
         slot = int(taken // self._rules.window_seconds)
         self._by_slot.setdefault(slot, []).append((taken, photo))
 
-    def find(self, photo: Photo, taken: float) -> Optional[Photo]:
+    def find(self, photo: Photo) -> Optional[Photo]:
         """The kept shot nearest in time that shows the same moment as `photo`."""
+        taken = _taken_at(photo)
+        if taken is None:
+            return self._find_sent(photo)
         slot = int(taken // self._rules.window_seconds)
         near = [
             (abs(taken - other_taken), other.filepath, other)
@@ -163,6 +186,17 @@ class _Moments:
             if abs(taken - other_taken) <= self._rules.window_seconds
             and self._alike(photo, other, abs(taken - other_taken))
         ]
+        return min(near, key=lambda n: n[:2])[2] if near else None
+
+    def _find_sent(self, photo: Photo) -> Optional[Photo]:
+        """The same for a picture that only has its place in the order of sending."""
+        sent = _sent_as(photo)
+        if sent is None or not photo.phash:
+            return None
+        near = [
+            (abs(number - sent[1]), other.filepath, other) for number, other in self._by_day.get(sent[0], ())
+            if abs(number - sent[1]) <= _SENT_NEAR and other.phash
+            and hamming_distance(photo.phash, other.phash) <= min(_SENT_ALIKE, self._rules.alike)]
         return min(near, key=lambda n: n[:2])[2] if near else None
 
     def _alike(self, a: Photo, b: Photo, seconds_apart: float) -> bool:
@@ -200,16 +234,13 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     def stand_for_moment(photo: Photo) -> None:
         if photo.cluster_id:
             group_best.setdefault(photo.cluster_id, photo)
-        taken = _taken_at(photo)
-        if taken is not None:
-            moments.add(photo, taken)
+        moments.add(photo)
 
     def kept_instead(photo: Photo) -> Optional[Photo]:
         same_group = group_best.get(photo.cluster_id) if photo.cluster_id else None
         if same_group is not None:
             return same_group
-        taken = _taken_at(photo)
-        return moments.find(photo, taken) if taken is not None else None
+        return moments.find(photo)
 
     def set_aside_for(photo: Photo, better: Photo, fault: Optional[str]) -> Suggestion:
         if photo.sha256 and photo.sha256 == better.sha256:
