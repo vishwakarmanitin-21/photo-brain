@@ -11,10 +11,10 @@ from PySide6.QtWidgets import (
     QLineEdit, QMessageBox, QFileDialog,
 )
 from PySide6.QtCore import (
-    Signal, Qt, Slot, QPoint, QSize, QTimer, QObject, QEvent,
+    Signal, Qt, Slot, QSize, QTimer, QObject, QEvent,
 )
 from PySide6.QtGui import (
-    QPixmap, QKeySequence, QColor, QShortcut, QCursor,
+    QPixmap, QKeySequence, QColor, QShortcut,
 )
 
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
@@ -27,7 +27,7 @@ from app.ui.theme import VERDICT_LABEL
 from app.ui.tile_area import TileArea
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.wrap_layout import WrapLayout
-from app.ui.image_loading import load_bounded_pixmap  # shared, upright, any format
+from app.ui.hover_preview import HoverPreview
 
 # Single source of truth for the review shortcuts — used to bind them AND
 # to populate the discoverable help dialog, so the two never drift.
@@ -359,10 +359,6 @@ def sort_photos(photos: list, mode: str) -> list:
     return sorted(photos, key=lambda p: (-(p.quality_score or 0), p.filepath))
 
 
-HOVER_PREVIEW_SIZE = 800   # hover overlay size in points
-HOVER_PREVIEW_MAX = 2400   # decode cap in pixels (800 pt at up to 300% scaling)
-
-
 def cluster_display_label(cluster) -> str:
     """Plain-language label for the cluster list — no developer vocabulary
     like 'Cluster 8 [EXACT] [APPLIED]'. (UX-08)"""
@@ -401,67 +397,6 @@ def quality_rating_100(score: float) -> int:
     return max(0, min(100, round(score * 100)))
 
 
-class HoverPreviewWidget(QWidget):
-    """Floating preview that shows full-size photo on hover."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-
-        # Frame with shadow
-        frame = QFrame()
-        frame.setStyleSheet("background: white; border: 2px solid #333;")
-        frame_layout = QVBoxLayout(frame)
-        frame_layout.setContentsMargins(0, 0, 0, 0)
-
-        self._image_label = QLabel()
-        self._image_label.setAlignment(Qt.AlignCenter)
-        frame_layout.addWidget(self._image_label)
-
-        layout.addWidget(frame)
-
-        self.hide()
-
-    def show_preview(self, pixmap: QPixmap, cursor_pos: QPoint):
-        """Show preview near cursor position, sharp on scaled displays."""
-        screen = QApplication.screenAt(cursor_pos) or QApplication.primaryScreen()
-        ratio = max(1.0, screen.devicePixelRatio())
-        target = math.ceil(HOVER_PREVIEW_SIZE * ratio)
-        scaled = pixmap.scaled(
-            target, target,
-            Qt.KeepAspectRatio, Qt.SmoothTransformation,
-        )
-        scaled.setDevicePixelRatio(ratio)
-        self._image_label.setPixmap(scaled)
-        self.adjustSize()
-
-        # Position near cursor, offset to avoid covering thumbnail
-        x = cursor_pos.x() + 20
-        y = cursor_pos.y() + 20
-
-        # Keep it on the monitor under the cursor and off the taskbar
-        # (was: the primary screen's full geometry).
-        area = screen.availableGeometry()
-        if x + self.width() > area.right():
-            x = cursor_pos.x() - self.width() - 20
-        if y + self.height() > area.bottom():
-            y = cursor_pos.y() - self.height() - 20
-        x = max(area.left(), x)
-        y = max(area.top(), y)
-
-        self.move(x, y)
-        self.show()
-        self.raise_()
-
-    def hide_preview(self):
-        """Hide preview."""
-        self.hide()
-
-
 def card_size(display_size: int) -> QSize:
     """A card holds a square for the picture; the rest is text and buttons."""
     return QSize(display_size + 16, display_size + 132)
@@ -472,7 +407,7 @@ class ThumbnailWidget(QFrame):
 
     clicked = Signal(str)  # photo_id
     verdict_changed = Signal(str, str)  # photo_id, verdict_value
-    hovered = Signal(str, QPoint)  # photo_id, cursor_pos
+    hovered = Signal(str)  # photo_id
     open_requested = Signal(str)   # photo_id — double-click: view full size (FEAT-07)
     unhovered = Signal()
 
@@ -484,12 +419,10 @@ class ThumbnailWidget(QFrame):
         # A star on a photo that is set aside for a better one would contradict it.
         self._is_best = is_best and (suggestion is None or suggestion.verdict == Verdict.KEEP)
         self._selected = False
-        self._hover_active = False
         self._display_size = BASE_THUMB_SIZE
         self._source_pixmap = QPixmap()
         self.setFixedSize(card_size(BASE_THUMB_SIZE))
         self.setCursor(Qt.PointingHandCursor)
-        self.setMouseTracking(True)  # Enable mouse tracking for hover
         self._build_ui()
         self._update_style()
 
@@ -772,6 +705,9 @@ class ThumbnailWidget(QFrame):
         self._style_action_button(self._archive_btn, COLOR_ARCHIVE, verdict == Verdict.ARCHIVE)
         self._style_action_button(self._delete_btn, COLOR_DELETE, verdict == Verdict.DELETE)
 
+    def picture(self) -> QPixmap:
+        return self._source_pixmap
+
     def mousePressEvent(self, event):
         self.clicked.emit(self.photo.id)
         super().mousePressEvent(event)
@@ -783,19 +719,11 @@ class ThumbnailWidget(QFrame):
         super().mouseDoubleClickEvent(event)
 
     def enterEvent(self, event):
-        """Mouse entered widget area."""
-        # Only show preview if Alt is pressed
-        if QApplication.keyboardModifiers() & Qt.AltModifier:
-            self._hover_active = True
-            cursor_pos = QCursor.pos()
-            self.hovered.emit(self.photo.id, cursor_pos)
+        self.hovered.emit(self.photo.id)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        """Mouse left widget area."""
-        if self._hover_active:
-            self._hover_active = False
-            self.unhovered.emit()
+        self.unhovered.emit()
         super().leaveEvent(event)
 
 
@@ -832,6 +760,7 @@ class ReviewView(QWidget):
         self._verdict_undo_stack: list[list[tuple]] = []
         self._current_display_size = BASE_THUMB_SIZE  # Current thumbnail display size
         self._preview_pixmaps: OrderedDict[str, QPixmap] = OrderedDict()   # oldest use first
+        self._hover_preview = HoverPreview(self)
         self._preview_pixmap_size = 0  # preview step the cached previews are at
         self._zoom_debounce = QTimer(self)
         self._zoom_debounce.setSingleShot(True)
@@ -1455,7 +1384,7 @@ class ReviewView(QWidget):
             return
         target = photo_id if isinstance(photo_id, str) else self._selected_photo_id
         index = next((i for i, p in enumerate(photos) if p.id == target), 0)
-        self._hide_hover_preview()
+        self._hover_preview.mouse_gone()
         viewer = PhotoViewer(photos, index, on_verdict=self._viewer_set_verdict,
                              on_undo=self._viewer_undo, parent=self, reason_for=self._reason)
         viewer.exec()
@@ -1550,13 +1479,13 @@ class ReviewView(QWidget):
 
         widget.clicked.connect(self._on_photo_clicked)
         widget.verdict_changed.connect(self._on_thumb_verdict_changed)
-        widget.hovered.connect(self._show_hover_preview)
+        widget.hovered.connect(self._mouse_over)
         widget.open_requested.connect(self._open_viewer)
-        widget.unhovered.connect(self._hide_hover_preview)
+        widget.unhovered.connect(self._hover_preview.mouse_gone)
         return widget
 
     def _on_grid_scrolled(self):
-        self._hide_hover_preview()
+        self._hover_preview.mouse_gone()
         self._preview_timer.start()
 
     def _request_previews(self):
@@ -1592,28 +1521,10 @@ class ReviewView(QWidget):
         if widget:
             widget.set_pixmap(pixmap, self._current_display_size)
 
-    def _show_hover_preview(self, photo_id: str, cursor_pos: QPoint):
-        """Show full-size preview on hover."""
-        photo = self._photo_of.get(photo_id)
-        if not photo:
-            return
-
-        # Decode downscaled to the overlay size — loading a full 12–48MP
-        # original mid-mouse-move would freeze the grid.
-        needed = min(HOVER_PREVIEW_MAX, screen_pixels(self, HOVER_PREVIEW_SIZE))
-        pixmap = load_bounded_pixmap(photo.filepath, needed, photo.picture_at)
-        if pixmap.isNull():
-            return
-
-        if not hasattr(self, '_hover_preview'):
-            self._hover_preview = HoverPreviewWidget(self)
-
-        self._hover_preview.show_preview(pixmap, cursor_pos)
-
-    def _hide_hover_preview(self):
-        """Hide hover preview."""
-        if hasattr(self, '_hover_preview'):
-            self._hover_preview.hide_preview()
+    def _mouse_over(self, photo_id: str):
+        photo, tile = self._photo_of.get(photo_id), self._thumb_widgets.get(photo_id)
+        if photo and tile:
+            self._hover_preview.mouse_over(photo, tile.picture())
 
     # ── Data loading ─────────────────────────────────────
 

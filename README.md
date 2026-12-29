@@ -145,7 +145,7 @@ Each thumbnail shows its decision as a coloured border **and** a corner letter b
 
 **Multi-select:** `Ctrl`+click toggles individual photos, `Shift`+click selects a range, or hit **Select All Shown**. A **selection bar** under the grid then shows **"N photos selected"** with one-click **Keep Selected / Set Selected Aside / Delete Selected** (and **Clear**); the `K`/`A`/`D` keys and the on-card buttons apply to the whole selection too. It all undoes as a single step.
 
-**Hover Preview:** Hold `Alt` and hover over any thumbnail to see a full-size preview in a floating overlay — perfect for quick quality checks without opening files.
+**Hover Preview:** Hold `Alt` over a thumbnail to see the photo large beside the mouse, and let go to close it. You can also press `Alt` when the mouse is already on a photo.
 
 **Tooltips:** Hover any thumbnail to see detailed metrics: quality score, sharpness, brightness, face count, eyes open %, smile %, isolation %, expression naturalness %, and head pose frontal %.
 

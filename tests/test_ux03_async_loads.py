@@ -8,7 +8,8 @@ from PIL import Image
 
 from PySide6.QtWidgets import QApplication
 
-from app.ui.review_view import load_bounded_pixmap, HOVER_PREVIEW_MAX
+from app.ui.hover_preview import PREVIEW_MAX
+from app.ui.image_loading import load_bounded_image
 from app.ui.setup_view import _FolderCountWorker
 from app.ui.scan_view import ScanView
 
@@ -24,9 +25,9 @@ class BoundedPixmapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "big.jpg")
             Image.new("RGB", (4000, 3000), (120, 60, 30)).save(path)
-            pm = load_bounded_pixmap(path, HOVER_PREVIEW_MAX)
+            pm = load_bounded_image(path, PREVIEW_MAX)
             self.assertFalse(pm.isNull())
-            self.assertLessEqual(max(pm.width(), pm.height()), HOVER_PREVIEW_MAX)
+            self.assertLessEqual(max(pm.width(), pm.height()), PREVIEW_MAX)
             # Aspect ratio preserved (4:3).
             self.assertAlmostEqual(pm.width() / pm.height(), 4 / 3, places=1)
 
@@ -34,11 +35,11 @@ class BoundedPixmapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "small.jpg")
             Image.new("RGB", (300, 200), (10, 20, 30)).save(path)
-            pm = load_bounded_pixmap(path, HOVER_PREVIEW_MAX)
+            pm = load_bounded_image(path, PREVIEW_MAX)
             self.assertEqual((300, 200), (pm.width(), pm.height()))
 
     def test_missing_file_returns_null(self):
-        pm = load_bounded_pixmap("C:/nope/missing.jpg", HOVER_PREVIEW_MAX)
+        pm = load_bounded_image("C:/nope/missing.jpg", PREVIEW_MAX)
         self.assertTrue(pm.isNull())
 
 

@@ -67,11 +67,11 @@ class HeicHoverPreviewTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_hover_preview_falls_back_to_pil_for_heic(self):
-        from app.ui.review_view import load_bounded_pixmap
+        from app.ui.image_loading import load_bounded_image
         with tempfile.TemporaryDirectory() as folder:
             p = os.path.join(folder, "iphone.heic")
             _write(p, "HEIF", size=(1600, 1200))
-            pm = load_bounded_pixmap(p, 1000)
+            pm = load_bounded_image(p, 1000)
             self.assertFalse(pm.isNull())
             self.assertLessEqual(max(pm.width(), pm.height()), 1000)
 

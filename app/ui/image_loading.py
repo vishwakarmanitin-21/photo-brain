@@ -18,7 +18,7 @@ convert to QPixmap on the UI thread.
 from typing import Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QImageReader, QPixmap
+from PySide6.QtGui import QImage, QImageReader
 
 from app.core.thumbnails import _draft_size
 from app.core.video import read_frame
@@ -38,12 +38,6 @@ def load_bounded_image(filepath: str, max_dim: int, at: Optional[float] = None) 
     if not image.isNull():
         return image
     return _load_via_pil(filepath, max_dim)
-
-
-def load_bounded_pixmap(filepath: str, max_dim: int, at: Optional[float] = None) -> QPixmap:
-    """UI-thread convenience wrapper around load_bounded_image."""
-    image = load_bounded_image(filepath, max_dim, at)
-    return QPixmap.fromImage(image) if not image.isNull() else QPixmap()
 
 
 def _load_frame(filepath: str, max_dim: int, at: float) -> QImage:
