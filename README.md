@@ -92,6 +92,7 @@ Choose a folder containing your photos (JPEG, PNG, WEBP, HEIC/HEIF) and click **
 
 The scan pipeline runs in the background with live progress:
 
+0. **Before it starts** — if photos are only online (OneDrive), it says how many and how large, and asks before Windows downloads them
 1. **Collect** — finds all `.jpg`, `.jpeg`, `.png` files
 2. **Hash** — computes SHA256 for exact duplicate detection
 3. **Perceptual Hash** — computes pHash for near-duplicate detection

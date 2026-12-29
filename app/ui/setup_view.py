@@ -1,10 +1,12 @@
 """Setup/Home view — folder selection and scan trigger."""
 import os
+import shutil
 
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 from PySide6.QtCore import Signal, Qt, QThread
 
 from app.ui import theme
+from app.util.cloud_files import download_size, size_text
 from app.util.paths import has_existing_session, SUPPORTED_EXTENSIONS, SKIP_DIRS
 
 _COLUMN_WIDTH = 600
@@ -17,6 +19,7 @@ class _FolderCountWorker(QThread):
 
     progress = Signal(int)   # count so far
     counted = Signal(int)    # final count (only if not cancelled)
+    online_only = Signal(int, object)   # before `counted`: photos a scan would download, bytes
 
     def __init__(self, folder: str, parent=None):
         super().__init__(parent)
@@ -27,7 +30,7 @@ class _FolderCountWorker(QThread):
         self._cancelled = True
 
     def run(self):
-        count = 0
+        count = online = size = 0
         for dirpath, dirnames, filenames in os.walk(self._folder):
             if self._cancelled:
                 return
@@ -35,8 +38,13 @@ class _FolderCountWorker(QThread):
             for f in filenames:
                 if os.path.splitext(f)[1].lower() in SUPPORTED_EXTENSIONS:
                     count += 1
+                    to_download = download_size(os.path.join(dirpath, f))
+                    if to_download is not None:
+                        online += 1
+                        size += to_download
             self.progress.emit(count)
         if not self._cancelled:
+            self.online_only.emit(online, size)
             self.counted.emit(count)
 
 
@@ -48,6 +56,7 @@ class SetupView(theme.ThemedWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._folder_path = ""
+        self._online = (0, 0)       # photos a scan would download, and their size
         self._build_ui()
         self.setAcceptDrops(True)
 
@@ -82,6 +91,7 @@ class SetupView(theme.ThemedWidget):
         row.addWidget(browse_btn)
         layout.addLayout(row)
         self._count_label = self.label(soft=True)
+        self._count_label.setWordWrap(True)
         layout.addWidget(self._count_label)
         layout.addSpacing(6)
 
@@ -132,6 +142,9 @@ class SetupView(theme.ThemedWidget):
         self._column.ensurePolished()
         for widget in self._stylers:
             widget.ensurePolished()
+        self._fit_column()
+
+    def _fit_column(self):
         self._column.layout().invalidate()
         self._column.setMinimumHeight(self._column.layout().heightForWidth(_COLUMN_WIDTH))
 
@@ -188,10 +201,12 @@ class SetupView(theme.ThemedWidget):
 
     def _start_count(self, folder: str):
         self._stop_count()
+        self._online = (0, 0)
         self._count_label.setText("Counting photos…")
         self._scan_btn.setEnabled(False)
         worker = _FolderCountWorker(folder, self)
         worker.progress.connect(self._on_count_progress)
+        worker.online_only.connect(self._on_online_only)
         worker.counted.connect(self._on_count_done)
         self._count_worker = worker
         worker.start()
@@ -207,8 +222,39 @@ class SetupView(theme.ThemedWidget):
         self._count_label.setText(f"Counting photos… {count:,} so far")
 
     def _on_count_done(self, count: int):
-        self._count_label.setText(f"{count:,} photos found" if count else "No photos found in this folder.")
+        text = f"{count:,} photos found" if count else "No photos found in this folder."
+        online, size = self._online
+        if online:
+            text += (f". {online:,} of them ({size_text(size)}) are only online, in OneDrive for example, "
+                     "and must be downloaded to be looked at.")
+        self._count_label.setText(text)
+        self._fit_column()      # the text may take a second line now
         self._scan_btn.setEnabled(count > 0)
+
+    def _on_online_only(self, online: int, size: int):
+        self._online = (online, size)
+
+    def _may_download(self) -> bool:
+        """Ask before a scan makes Windows download photos."""
+        online, size = self._online
+        if not online:
+            return True
+        free = shutil.disk_usage(self._folder_path).free
+        fits = size < free
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question if fits else QMessageBox.Warning)
+        box.setWindowTitle("Download photos first?")
+        box.setText(f"Windows will download {online:,} photos ({size_text(size)}) to look at them.")
+        box.setInformativeText(
+            f"This drive has {size_text(free)} free. The photos stay on this PC afterwards; in File Explorer, "
+            "\"Free up space\" makes them online-only again." if fits else
+            f"This drive has only {size_text(free)} free, so they won't all fit. Choose a smaller folder.")
+        go = box.addButton("Download and continue", QMessageBox.AcceptRole)
+        stop = box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(go if fits else stop)
+        go.setEnabled(fits)
+        box.exec()
+        return box.clickedButton() is go
 
     def refresh_session(self):
         """Offer to resume the chosen folder if it has saved progress by now."""
@@ -220,7 +266,7 @@ class SetupView(theme.ThemedWidget):
 
     def _on_scan(self):
         self._stop_count()
-        if self._folder_path:
+        if self._folder_path and self._may_download():
             self.scan_requested.emit(self._folder_path)
 
     def _on_resume(self):

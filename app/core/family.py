@@ -27,7 +27,7 @@ _LOOK_ALIKE = 0.35
 
 # People this alike who are never in one photo are probably one person: side-on, in
 # sunglasses, in coloured light. In five events this found 5 such groups of one of four
-# people and no wrong one; a sister, as alike, was in 45 of 57 photos together with them.
+# people and no wrong one; somebody else, as alike, was in 45 of 57 photos together with them.
 _SAME_PERSON = 0.37
 _SAME_PERSON_ELSEWHERE = 0.40       # compared with their photos from other folders
 _TOGETHER = 0.1                     # share of photos; faces are sometimes mixed up
