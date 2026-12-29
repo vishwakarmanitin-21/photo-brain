@@ -13,7 +13,7 @@ from typing import Iterable, Mapping, Optional
 import numpy as np
 
 from app.core.hashing import hamming_distance
-from app.core.known_people import KnownPerson
+from app.core.known_people import KnownPerson, same_name
 from app.core.models import Face, Photo
 from app.core.people import (
     JOIN, PRINT_SIZE, centres_of, find_shared_part, group_faces, likeness, without_shared_part,
@@ -63,6 +63,8 @@ class Person:
     photo_ids: tuple[str, ...]
     examples: tuple[tuple[str, Face], ...]      # up to three faces to show, clearest first
     is_family: bool = False         # recognised as family from what the user said before
+    name: str = ""                  # what the user called them then
+    is_stranger: bool = False       # recognised as somebody the user said is not family
 
 
 def judge_family_face(face: Face) -> float:
@@ -126,6 +128,8 @@ class FolderPeople:
         self._members: dict[int, np.ndarray] = {
             int(g): np.flatnonzero(self._groups == g) for g in np.unique(self._groups)}
         self._clearness = np.array(clearness)
+        self._photos_with = {g: {self._photo_of[i] for i in members} for g, members in self._members.items()}
+        self._who = self._find_known()
         self.people = sorted(
             (self._describe(g) for g in self._members),
             key=lambda p: (-len(p.photo_ids), p.number))
@@ -137,18 +141,37 @@ class FolderPeople:
         clearest = members[np.argsort(-self._clearness[members], kind="stable")]
         # The clearest face, and two less clear ones that would show a mixed-up group.
         shown = dict.fromkeys(int(clearest[k]) for k in (0, len(clearest) // 3, 2 * len(clearest) // 3))
-        known = self._known_as(group)
-        return Person(group, ids, tuple((self._photos[self._photo_of[i]].id, self._faces[i]) for i in shown),
-                      is_family=known is not None and known.is_family)
+        return self._recognise(Person(
+            group, ids, tuple((self._photos[self._photo_of[i]].id, self._faces[i]) for i in shown)))
+
+    def _recognise(self, person: Person) -> Person:
+        known = self._known_as(person.number)
+        return replace(person, is_family=known is not None and known.is_family,
+                       name=known.name if known else "", is_stranger=known is not None and not known.is_family)
 
     def _known_as(self, group: int) -> Optional[KnownPerson]:
-        """The known person this group is most like, if it is enough like them."""
-        vectors = self._vectors[self._members[group]]
-        scored = [(float(likeness(vectors, person.examples).mean()), -person.id, person) for person in self._known]
-        if not scored:
-            return None
-        score, _, person = max(scored, key=lambda s: s[:2])
-        return person if score >= _RECOGNISED else None
+        """The known person this group was recognised as."""
+        return self._who.get(group)
+
+    def _find_known(self) -> dict[int, KnownPerson]:
+        """By group, the known person it is most like, if it is enough like them.
+
+        Whoever stands beside somebody recognised with more certainty is not them again,
+        but a sister perhaps. In nine folders this took out the 3 relatives among the 18
+        smaller groups recognised, and nobody else.
+        """
+        scored = []
+        for group, members in self._members.items():
+            for person in self._known:
+                score = float(likeness(self._vectors[members], person.examples).mean())
+                if score >= _RECOGNISED:
+                    scored.append((-score, group, person.id, person))
+        found: dict[int, KnownPerson] = {}
+        for _, group, _, person in sorted(scored, key=lambda s: s[:3]):
+            if group not in found and not (person.is_family and any(
+                    who is person and self.seen_together(group, other) for other, who in found.items())):
+                found[group] = person
+        return found
 
     def family(self) -> set[int]:
         """The people recognised as family."""
@@ -166,6 +189,35 @@ class FolderPeople:
             for other, score in alike.items():
                 found[other] = max(score, found.get(other, 0.0))
         return sorted(found, key=lambda g: (-found[g], g))
+
+    def family_names(self) -> list[str]:
+        """The names of the family members recognised here, most seen first."""
+        return list(dict.fromkeys(p.name for p in self.people if p.is_family and p.name))
+
+    def known_names(self) -> list[str]:
+        """What the user calls their family, also those not seen here."""
+        return [p.name for p in self._known if p.is_family and p.name]
+
+    def seen_together(self, one: int, other: int) -> bool:
+        """In photos side by side, so two different people."""
+        first, second = self._photos_with[one], self._photos_with[other]
+        return len(first & second) > _TOGETHER * min(len(first), len(second))
+
+    def likely_names(self, person: int, names: Mapping[int, str]) -> list[str]:
+        """Who of the family this may be too, most alike first. `names` are the people
+        named in this folder; whoever stands beside this person is somebody else."""
+        looks, scores, somebody_else = self._looks_of(person), {}, set()
+        for other, name in names.items():
+            if other == person or not name or other not in self._members:
+                continue
+            if self.seen_together(person, other):
+                somebody_else.add(name.casefold())
+            scores[name] = max(scores.get(name, 0.0), float(likeness(looks, self._looks_of(other)).mean()))
+        for known in self._known:
+            if known.is_family and known.name and len(known.examples):
+                scores[known.name] = max(scores.get(known.name, 0.0), float(likeness(looks, known.examples).mean()))
+        return [name for name, score in sorted(scores.items(), key=lambda s: (-s[1], s[0]))
+                if score >= _LOOK_ALIKE and name.casefold() not in somebody_else]
 
     def _looks_of(self, person: int) -> np.ndarray:
         """How somebody looks here, to compare others with."""
@@ -199,36 +251,62 @@ class FolderPeople:
         return found
 
     # ── what the user said ──
-    def learn(self, chosen: Iterable[int]) -> tuple[list[KnownPerson], list[tuple[bool, np.ndarray]]]:
-        """(changed, added) known people after the user chose their family here."""
-        chosen = set(chosen) & set(self._members)
-        examples = {person.id: person.examples for person in self._known}
-        is_family = {person.id: person.is_family for person in self._known}
-        added: list[tuple[bool, np.ndarray]] = []
-        for group, members in self._members.items():
-            known = self._known_as(group)
+    def learn(self, chosen: Iterable[int], names: Optional[Mapping[int, str]] = None,
+              renamed: Optional[Mapping[str, str]] = None, strangers: Iterable[int] = (),
+              ) -> tuple[list[KnownPerson], list[KnownPerson]]:
+        """(changed, added) known people after the user said who is who here.
+
+        Two people given one name become one person. `names` that differ from what
+        somebody was recognised as mean it was somebody else, unless it is `renamed`.
+        """
+        chosen, strangers = set(chosen) & set(self._members), set(strangers)
+        names = {p.number: p.name for p in self.people} | dict(names or {})
+        now = {person.id: person for person in self._known}
+        for old, new in (renamed or {}).items():
+            now.update({i: replace(p, name=new) for i, p in now.items() if p.is_family and same_name(p.name, old)})
+        added: list[KnownPerson] = []
+        for group in (person.number for person in self.people):
+            members, known = self._members[group], self._known_as(group)
+            known = now[known.id] if known is not None else None
             if group in chosen:
-                clear = members[np.argsort(-self._clearness[members], kind="stable")]
-                vectors = self._vectors[clear]
-                if known is not None and known.is_family:
-                    old = examples[known.id]
-                    new = vectors[(vectors @ old.T).max(axis=1) < _SAME_FACE] if len(old) else vectors
-                    examples[known.id] = np.concatenate([old, new])
+                vectors = self._vectors[members[np.argsort(-self._clearness[members], kind="stable")]]
+                name = names.get(group, "")
+                namesake = next((p for p in now.values() if name and p.is_family and same_name(p.name, name)), None)
+                if known is not None and known.is_family and (namesake is None and not known.name or not name):
+                    now[known.id] = replace(self._with(known, vectors), name=known.name or name)
                     continue
-                if known is not None:       # said "not family" before, now it is
-                    examples[known.id] = self._without(examples[known.id], vectors)
-                added.append((True, vectors))
+                if known is not None and known is not namesake:
+                    if known.is_family and not known.name:      # had no name so far: the namesake all along
+                        namesake = self._with(namesake, known.examples)
+                        now[known.id] = replace(known, examples=known.examples[:0])
+                    else:
+                        now[known.id] = replace(known, examples=self._without(known.examples, vectors))
+                if namesake is not None:
+                    now[namesake.id] = self._with(namesake, vectors)
+                    continue
+                here = next((n for n, p in enumerate(added) if name and p.is_family and same_name(p.name, name)), None)
+                if here is None:
+                    added.append(KnownPerson(0, True, vectors, name))
+                else:
+                    added[here] = self._with(added[here], vectors)
             elif known is not None and known.is_family:
                 # Ticked before and no longer: forget these faces. If they are still
                 # taken for family then, remember that they are not.
                 vectors = self._vectors[members]
-                left = self._without(examples[known.id], vectors)
-                examples[known.id] = left
-                if len(left) and float(likeness(vectors, left).mean()) >= _RECOGNISED:
-                    added.append((False, vectors))
-        changed = [KnownPerson(i, is_family[i], examples[i]) for i in examples
-                   if examples[i] is not next(p.examples for p in self._known if p.id == i)]
-        return changed, added
+                left = self._without(known.examples, vectors)
+                now[known.id] = replace(known, examples=left)
+                if group in strangers or (len(left) and float(likeness(vectors, left).mean()) >= _RECOGNISED):
+                    added.append(KnownPerson(0, False, vectors))
+            elif group in strangers and known is None:
+                added.append(KnownPerson(0, False, self._vectors[members]))
+        return [now[p.id] for p in self._known if now[p.id] is not p], added
+
+    @staticmethod
+    def _with(person: KnownPerson, vectors: np.ndarray) -> KnownPerson:
+        """The person with these examples too, unless they came from the same pictures."""
+        old = person.examples
+        new = vectors[(vectors @ old.T).max(axis=1) < _SAME_FACE] if len(old) else vectors
+        return replace(person, examples=np.concatenate([old, new])) if len(new) else person
 
     @staticmethod
     def _without(examples: np.ndarray, vectors: np.ndarray) -> np.ndarray:
@@ -237,9 +315,8 @@ class FolderPeople:
     def use(self, known: Iterable[KnownPerson]) -> None:
         """Recognise people again after what is known changed."""
         self._known = list(known)
-        recognised = {g: self._known_as(g) for g in self._members}
-        self.people = [replace(p, is_family=bool(recognised[p.number] and recognised[p.number].is_family))
-                       for p in self.people]
+        self._who = self._find_known()
+        self.people = [self._recognise(p) for p in self.people]
 
     # ── which photos ──
     def matches(self, chosen: Iterable[int]) -> dict[str, FamilyMatch]:

@@ -1,8 +1,8 @@
 """The people the user pointed out, remembered on this PC for the next folders (FEAT-08).
 
-Only face prints are kept: no names, no pictures. They identify people, so they stay
-in the user's own profile folder, are never logged or exported, and `forget_everything`
-removes them together with the prints PhotoBrain stored beside the user's photos.
+Face prints are kept, and the name or relation the user gave; no pictures. They identify
+people, so they stay in the user's own profile folder, are never logged or exported, and
+`forget_everything` removes them together with the prints stored beside the user's photos.
 """
 import logging
 import os
@@ -25,7 +25,8 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     is_family INTEGER NOT NULL,
-    prints BLOB NOT NULL
+    prints BLOB NOT NULL,
+    name TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY);
 """
@@ -33,9 +34,14 @@ CREATE TABLE IF NOT EXISTS folders (path TEXT PRIMARY KEY);
 
 @dataclass(frozen=True)
 class KnownPerson:
-    id: int
-    is_family: bool         # False: looks like family, but the user said it isn't
+    id: int                 # 0: not stored yet
+    is_family: bool         # False: the user said it isn't
     examples: np.ndarray    # one row per example, without their folder's shared part
+    name: str = ""          # or relation, as the user wrote it; empty if never given
+
+
+def same_name(one: str, other: str) -> bool:
+    return one.casefold() == other.casefold()
 
 
 def default_path() -> str:
@@ -59,31 +65,33 @@ class KnownPeople:
         conn = sqlite3.connect(self._path, timeout=10.0)
         conn.execute("PRAGMA secure_delete=ON")     # what is forgotten is overwritten
         conn.executescript(_SCHEMA)
+        if "name" not in {row[1] for row in conn.execute("PRAGMA table_info(people)")}:
+            conn.execute("ALTER TABLE people ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         return closing(conn)
 
     def everyone(self) -> list[KnownPerson]:
         if not os.path.isfile(self._path):
             return []
         with self._open() as conn:
-            rows = conn.execute("SELECT id, is_family, prints FROM people ORDER BY id").fetchall()
-        return [KnownPerson(i, bool(family), np.frombuffer(blob, np.float32).reshape(-1, PRINT_SIZE))
-                for i, family, blob in rows]
+            rows = conn.execute("SELECT id, is_family, prints, name FROM people ORDER BY id").fetchall()
+        return [KnownPerson(i, bool(family), np.frombuffer(blob, np.float32).reshape(-1, PRINT_SIZE), name)
+                for i, family, blob, name in rows]
 
     def has_family(self) -> bool:
         return any(person.is_family for person in self.everyone())
 
-    def save(self, changed: Iterable[KnownPerson], added: Iterable[tuple[bool, np.ndarray]]) -> None:
-        """Write people whose examples changed (none left: forgotten) and new ones."""
+    def save(self, changed: Iterable[KnownPerson], added: Iterable[KnownPerson]) -> None:
+        """Write people who changed (no examples left: forgotten) and new ones."""
         with self._open() as conn, conn:
             for person in changed:
                 if len(person.examples) == 0:
                     conn.execute("DELETE FROM people WHERE id=?", (person.id,))
                 else:
-                    conn.execute("UPDATE people SET prints=? WHERE id=?",
-                                 (_spread_out(person.examples).astype(np.float32).tobytes(), person.id))
-            for is_family, examples in added:
-                conn.execute("INSERT INTO people (is_family, prints) VALUES (?, ?)",
-                             (int(is_family), _spread_out(examples).astype(np.float32).tobytes()))
+                    conn.execute("UPDATE people SET prints=?, name=? WHERE id=?",
+                                 (_spread_out(person.examples).astype(np.float32).tobytes(), person.name, person.id))
+            for person in added:
+                conn.execute("INSERT INTO people (is_family, prints, name) VALUES (?, ?, ?)",
+                             (int(person.is_family), _spread_out(person.examples).astype(np.float32).tobytes(), person.name))
 
     def remember_folder(self, folder: str) -> None:
         """Note where prints are stored, so forgetting can find them all."""

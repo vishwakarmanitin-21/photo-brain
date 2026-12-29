@@ -403,7 +403,7 @@ class MainWindow(QMainWindow):
             nobody_recognised=family is None and self._settings.only_family() and self._folder_people is not None)
         self.final_check_view.load(
             photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)),
-            family=family)
+            family=family, names=self._folder_people.family_names() if family is not None else ())
         self._schedule_review_save()    # the suggestions, so the detailed review shows them too
         self._load_thumbnails(photos, self.final_check_view.shown_photos())
         self._navigate(VIEW_CHECK)
@@ -457,10 +457,11 @@ class MainWindow(QMainWindow):
         dialog.forget_requested.connect(self._forget_faces)
         if dialog.exec() != QDialog.Accepted:
             return
-        self._known_people.save(*people.learn(dialog.chosen()))
+        self._known_people.save(*people.learn(
+            dialog.chosen(), dialog.names(), dialog.renamed(), dialog.strangers()))
         people.use(self._known_people.everyone())
         self._settings.save_only_family(True)
-        self.final_check_view.set_family(people.matches(dialog.chosen()))
+        self.final_check_view.set_family(people.matches(dialog.chosen()), people.family_names())
 
     @Slot(bool)
     def _show_only_family(self, only_family: bool):
@@ -476,7 +477,7 @@ class MainWindow(QMainWindow):
             self._ask_for_family()      # nobody known yet, or nobody recognised here
             return
         self._settings.save_only_family(True)
-        self.final_check_view.set_family(people.matches(people.family()))
+        self.final_check_view.set_family(people.matches(people.family()), people.family_names())
 
     @Slot()
     def _forget_faces(self):

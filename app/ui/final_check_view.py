@@ -42,6 +42,8 @@ _TAB_EMPTY = {
     ASIDE: "No photos are being set aside.",
 }
 
+_NAMES_SHOWN = 4
+
 
 def _count(n: int, noun: str = "photo") -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
@@ -119,7 +121,8 @@ class FinalCheckView(theme.ThemedWidget):
                                        "Keep only photos your family is in, judged by how they look")
         self._family_btn.clicked.connect(lambda: self._choose_people(True))
         self._people_group = QButtonGroup(self)
-        self._change_family_btn = self.button("Choose who…", theme.style_link, "Point out who is in your family")
+        self._change_family_btn = self.button("Name people…", theme.style_link,
+                                              "See the faces PhotoBrain found, and say who they are")
         self._change_family_btn.clicked.connect(self.family_requested.emit)
         for button in (self._everyone_btn, self._family_btn):
             self._people_group.addButton(button)
@@ -231,7 +234,7 @@ class FinalCheckView(theme.ThemedWidget):
 
     # ── data ──
     def load(self, photos: Iterable[Photo], clusters: list[Cluster], amount: Amount, can_undo: bool,
-             family: Optional[Mapping[str, FamilyMatch]] = None) -> None:
+             family: Optional[Mapping[str, FamilyMatch]] = None, names: Iterable[str] = ()) -> None:
         """Show the app's decision for every photo not sorted yet. With `family`, only
         the photos in it are kept."""
         same_folder = bool(self._by_id)
@@ -242,6 +245,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._pending = sorted((p for p in self._photos if p.cluster_id not in sorted_already),
                                key=lambda p: (p.exif_datetime or "9999", p.filepath))
         self._family = family
+        self._show_names(names)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         self._amount = amount
         self._undo.clear()
@@ -269,15 +273,25 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_note.setText("Nobody from your family was recognised here." if nobody_recognised else "")
         self._people_note.setVisible(nobody_recognised)
 
-    def set_family(self, family: Optional[Mapping[str, FamilyMatch]]) -> None:
+    def set_family(self, family: Optional[Mapping[str, FamilyMatch]], names: Iterable[str] = ()) -> None:
         """Keep only these photos (None: everyone's). What the user decided stays."""
         self._family = family
         self._people_note.setVisible(False)
+        self._show_names(names)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         apply_suggestions(self._pending, self.suggestions())
         self._show_whose()
         self._show_tab(CHECK if self._in_tab(CHECK) else KEEPING)
         self.review_state_changed.emit()
+
+    def _show_names(self, names: Iterable[str]) -> None:
+        names = list(names)
+        if self._family is None or not names:
+            return
+        shown = names[:_NAMES_SHOWN]
+        more = len(names) - len(shown)
+        self._people_note.setText(", ".join(shown) + (f" and {more} more" if more else ""))
+        self._people_note.setVisible(True)
 
     def only_family(self) -> bool:
         return self._family is not None

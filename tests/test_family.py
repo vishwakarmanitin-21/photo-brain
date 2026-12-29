@@ -19,7 +19,7 @@ from tests import private_profile  # noqa: F401  (never the user's real family)
 from app.core import faces, family, people
 from app.core.auto_shortlist import NOT_FAMILY, Amount, suggest
 from app.core.family import FamilyMatch, FolderPeople, judge_family_face, judge_family_photo
-from app.core.known_people import KnownPeople
+from app.core.known_people import KnownPeople, KnownPerson
 from app.core.models import Cluster, Face, Photo, Verdict
 from app.core.session_store import SessionStore
 from app.ui.people_dialog import PeopleDialog
@@ -208,7 +208,7 @@ class SamePersonLooksDifferentTests(unittest.TestCase):
         crowd.add("guest")
         with tempfile.TemporaryDirectory() as folder:
             store = KnownPeople(os.path.join(folder, "people.db"))
-            store.save([], [(True, np.array(front + [crowd.face("side") for _ in range(4)]))])
+            store.save([], [KnownPerson(0, True, np.array(front + [crowd.face("side") for _ in range(4)]))])
             found = crowd.look(store.everyone())
             matches = found.matches({_person_in(found, "p0", "p1", "p2")})
         self.assertEqual([False] * 3, [matches[i].sure for i in ("p3", "p4", "p5")])
@@ -263,13 +263,28 @@ class RememberingTests(unittest.TestCase):
         self.known.save(*found.learn({_person_in(found, "p0", "p1", "p2", "p3")}))
         crowd.between("mum", "double", 0.7)
         crowd.photos, crowd.prints = [], {}
-        for names in (("double", "g1"), ("double",), ("g2", "g3"), ("mum", "double"), ("mum", "double"), ("mum",)):
+        for names in (("double", "g1"), ("double",), ("g2", "g3"), ("double",)):
             crowd.add(*names)
         found = crowd.look(self.known.everyone())
-        double, mum = _person_in(found, "p0", "p1", "p3", "p4"), _person_in(found, "p3", "p4", "p5")
-        self.assertEqual({double, mum}, found.family())         # taken for mum at first
-        self.known.save(*found.learn({mum}))
-        self.assertEqual({mum}, crowd.look(self.known.everyone()).family())
+        double = _person_in(found, "p0", "p1", "p3")
+        self.assertEqual({double}, found.family())              # taken for mum at first
+        self.known.save(*found.learn(set()))
+        self.assertEqual(set(), crowd.look(self.known.everyone()).family())
+        crowd.photos, crowd.prints = [], {}
+        crowd.add("mum"), crowd.add("mum"), crowd.add("double")
+        found = crowd.look(self.known.everyone())
+        self.assertIn("p0", {i for p in found.people if p.is_family for i in p.photo_ids})
+
+    def test_whoever_stands_beside_her_is_not_her(self):
+        crowd = _party()
+        found = crowd.look()
+        self.known.save(*found.learn({_person_in(found, "p0", "p1", "p2", "p3")}))
+        crowd.between("mum", "sister", 0.7)
+        crowd.photos, crowd.prints = [], {}
+        for names in (("sister", "g1"), ("sister",), ("g2", "g3"), ("mum", "sister"), ("mum", "sister"), ("mum",)):
+            crowd.add(*names)
+        found = crowd.look(self.known.everyone())
+        self.assertEqual({_person_in(found, "p3", "p4", "p5")}, found.family())
 
     def test_choosing_again_doesnt_pile_up_copies(self):
         crowd = _party()
@@ -437,6 +452,8 @@ class PeopleDialogTests(unittest.TestCase):
         dialog, found = self._dialog(crowd)
         self.assertTrue(dialog._alike_box.isHidden())
         dialog._toggle(_person_in(found, "p0", "p1", "p2", "p3"))
+        while not dialog._card.isHidden():          # one question at a time
+            dialog._card._skip_btn.click()
         self.assertFalse(dialog._alike_box.isHidden())
         side_on = _person_in(found, "p10", "p11")
         self.assertEqual(2, len(dialog._tiles[side_on]))
@@ -567,7 +584,7 @@ class MainWindowFamilyTests(unittest.TestCase):
 
     def test_a_scan_describes_faces_only_once_there_is_a_family(self):
         self.assertFalse(self.window._remember_folder_for_faces(self.temp))
-        self.window._known_people.save([], [(True, np.eye(1, 128, dtype=np.float32))])
+        self.window._known_people.save([], [KnownPerson(0, True, np.eye(1, 128, dtype=np.float32))])
         self.assertTrue(self.window._remember_folder_for_faces(self.temp))
         self.window._face_detection_enabled = False
         self.assertFalse(self.window._remember_folder_for_faces(self.temp))
