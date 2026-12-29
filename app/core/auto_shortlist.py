@@ -47,11 +47,11 @@ _RULES = {
 }
 
 # On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
-_SOFT_FACE = 20.0
+_SOFT_FACE = 13.0
 _SHUT_EYES = 0.35
 # Family is only called blurred when it plainly is. Of 129 family photos 30 were below
-# 20, most of them pleasant and only a little soft; below 12 none was.
-_SOFT_FAMILY = 12.0
+# the limit for others, most of them pleasant and only a little soft; below this none was.
+_SOFT_FAMILY = 7.0
 # One face's eyes can only be read when it faces the camera. Of 68 event faces with a
 # low eye reading, those turned this far to it and below this reading had their eyes
 # closed or down almost every time; side-on ones mostly had them open.

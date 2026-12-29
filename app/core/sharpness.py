@@ -7,6 +7,11 @@ detail.
 
 Measured on 56 photos: blurring by 0.1% of the photo's width cuts the typical
 score from 188 to 19, while heavy grain leaves it unchanged (200).
+
+A face is small, so smoothing alone can't remove its grain. But grain is everywhere
+and features are not: what even a face's smoothest areas show is taken off. On 203
+faces made grainy the measure then beat the clean original 3 to 11% of the time
+instead of always, and blurred, grainy ones 0 to 4% instead of 51 to 98%.
 """
 import cv2
 import numpy as np
@@ -24,7 +29,9 @@ _MAX_ENLARGE = 2.0      # ... unless that means blowing a tiny picture up into m
 _GRID = 8               # it is judged in _GRID x _GRID areas ...
 _SHARPEST_PERCENTILE = 95   # ... by its sharpest few, i.e. where the camera focused
 _FACE_SIZE = 160        # width every face is judged at
+_LEAST = 0.1
 _GRAIN_SIGMA = 0.8
+_SMOOTHEST_PERCENTILE = 25  # the areas of a face that show its grain, not its features
 
 
 def _detail(gray, size: tuple[int, int]) -> np.ndarray:
@@ -32,6 +39,15 @@ def _detail(gray, size: tuple[int, int]) -> np.ndarray:
     resized = cv2.resize(
         gray, size, interpolation=cv2.INTER_AREA if shrinking else cv2.INTER_LINEAR)
     return cv2.Laplacian(cv2.GaussianBlur(resized, (0, 0), _GRAIN_SIGMA), cv2.CV_32F)
+
+
+def _areas(detail) -> list[float]:
+    """How much detail each of the _GRID x _GRID areas shows."""
+    h, w = detail.shape
+    return [
+        detail[r * h // _GRID:(r + 1) * h // _GRID, c * w // _GRID:(c + 1) * w // _GRID].var()
+        for r in range(_GRID) for c in range(_GRID)
+    ]
 
 
 def _spread(gray) -> float:
@@ -47,12 +63,7 @@ def frame_sharpness(gray) -> float:
     h, w = gray.shape[:2]
     scale = min(_FRAME_SIZE / max(h, w), _MAX_ENLARGE)
     detail = _detail(gray, (max(_GRID, round(w * scale)), max(_GRID, round(h * scale))))
-    h, w = detail.shape
-    areas = [
-        detail[r * h // _GRID:(r + 1) * h // _GRID, c * w // _GRID:(c + 1) * w // _GRID].var()
-        for r in range(_GRID) for c in range(_GRID)
-    ]
-    return float(np.percentile(areas, _SHARPEST_PERCENTILE)) * (_REF_CONTRAST_STD / std) ** 2
+    return float(np.percentile(_areas(detail), _SHARPEST_PERCENTILE)) * (_REF_CONTRAST_STD / std) ** 2
 
 
 def one_face_sharpness(gray, box) -> float:
@@ -65,8 +76,10 @@ def one_face_sharpness(gray, box) -> float:
     std = float(face.std())
     if std < _MIN_CONTRAST_STD:
         return 0.0
-    height = max(1, round(_FACE_SIZE * face.shape[0] / face.shape[1]))
-    return float(_detail(face, (_FACE_SIZE, height)).var()) * (_REF_CONTRAST_STD / std) ** 2
+    detail = _detail(face, (_FACE_SIZE, max(_GRID, round(_FACE_SIZE * face.shape[0] / face.shape[1]))))
+    features = float(detail.var() - np.percentile(_areas(detail), _SMOOTHEST_PERCENTILE))
+    # Judged, however blurred: 0.0 would say that it could not be.
+    return max(_LEAST, features * (_REF_CONTRAST_STD / std) ** 2)
 
 
 def average_face_sharpness(boxes, values) -> float:

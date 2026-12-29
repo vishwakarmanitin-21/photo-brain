@@ -64,6 +64,23 @@ class FaceSharpnessTests(unittest.TestCase):
         on_background[400:700, 600:900] = _blur(sharp, 5)[400:700, 600:900]
         self.assertGreater(face_sharpness(on_face, [face]), 5 * face_sharpness(on_background, [face]))
 
+    def test_grain_is_not_focus(self):
+        # RANK-06: in dim light a blurred, grainy face used to beat the crisp one.
+        rng = np.random.default_rng(3)
+        crisp = np.full((400, 400), 150, np.uint8)      # smooth skin with a few hard features
+        for x, y, w, h in ((90, 130, 70, 22), (240, 130, 70, 22), (185, 170, 28, 80), (130, 290, 140, 24)):
+            crisp[y:y + h, x:x + w] = 60
+        face = FaceBox(0, 0, 400, 400, 0.9, True)
+
+        def grainy(img):
+            return np.clip(img + rng.normal(0, 14, img.shape), 0, 255).astype(np.uint8)
+
+        clean = face_sharpness(crisp, [face])
+        self.assertLess(face_sharpness(grainy(crisp), [face]), 1.05 * clean)
+        self.assertGreater(face_sharpness(grainy(crisp), [face]), 0.5 * clean)
+        self.assertGreater(clean, 5 * face_sharpness(grainy(_blur(crisp, 9)), [face]))
+        self.assertGreater(face_sharpness(_blur(crisp, 60), [face]), 0.0)   # judged, and very soft
+
     def test_nothing_to_judge(self):
         self.assertEqual(0.0, face_sharpness(_texture(), []))
         self.assertEqual(0.0, face_sharpness(_texture(), [FaceBox(10, 10, 4, 4, 0.9, False)]))
