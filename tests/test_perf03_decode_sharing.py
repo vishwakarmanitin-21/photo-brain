@@ -8,23 +8,27 @@ from app.core import faces
 
 class DecodeOnceTests(unittest.TestCase):
     """PERF-03: the face phase must decode each photo once and reuse the
-    RGB array for both detection and expression analysis."""
+    RGB array, and the faces found in it, for expression analysis."""
 
     def test_analyze_photo_decodes_once_and_shares_rgb(self):
         fake_bgr = np.zeros((120, 160, 3), dtype=np.uint8)
         seen = {}
 
-        def _fake_detect(fp, rgb=None):
-            seen["detect_rgb"] = rgb
-            return 2, 0.3, "close", 1.0
+        found = [faces.FaceBox(10, 10, 40, 40, 0.9, True),
+                 faces.FaceBox(90, 10, 40, 40, 0.9, False)]
 
-        def _fake_expr(fp, rgb=None):
+        def _fake_find(rgb):
+            seen["detect_rgb"] = rgb
+            return found
+
+        def _fake_expr(fp, rgb=None, boxes=None):
             seen["expr_rgb"] = rgb
+            seen["expr_boxes"] = boxes
             return 0.9, 0.6, 0.8, 0.7
 
         with patch("app.core.faces.read_image",
                    return_value=fake_bgr) as mock_read, \
-             patch("app.core.faces.detect_faces", side_effect=_fake_detect), \
+             patch("app.core.faces.find_faces", side_effect=_fake_find), \
              patch("app.core.faces.analyze_expressions", side_effect=_fake_expr):
             result = faces.analyze_photo("C:/x/a.jpg")
 
@@ -33,6 +37,8 @@ class DecodeOnceTests(unittest.TestCase):
         # Both stages received a (non-None) RGB array — the SAME one.
         self.assertIsNotNone(seen["detect_rgb"])
         self.assertIs(seen["detect_rgb"], seen["expr_rgb"])
+        # The faces found are handed on, not searched for a second time.
+        self.assertIs(found, seen["expr_boxes"])
         # And the scores flowed through.
         self.assertEqual(2, result["face_count"])
         self.assertEqual(0.9, result["eyes_open"])
@@ -41,8 +47,7 @@ class DecodeOnceTests(unittest.TestCase):
         fake_bgr = np.zeros((100, 100, 3), dtype=np.uint8)
         with patch("app.core.faces.read_image",
                    return_value=fake_bgr) as mock_read, \
-             patch("app.core.faces.detect_faces",
-                   return_value=(0, 0.0, "none", 0.0)), \
+             patch("app.core.faces.find_faces", return_value=[]), \
              patch("app.core.faces.analyze_expressions") as mock_expr:
             result = faces.analyze_photo("C:/x/a.jpg")
         mock_expr.assert_not_called()          # skipped when no faces
@@ -51,7 +56,7 @@ class DecodeOnceTests(unittest.TestCase):
 
     def test_unreadable_photo_returns_zeros_without_detection(self):
         with patch("app.core.faces.read_image", return_value=None), \
-             patch("app.core.faces.detect_faces") as mock_detect:
+             patch("app.core.faces.find_faces") as mock_detect:
             result = faces.analyze_photo("C:/x/missing.jpg")
         mock_detect.assert_not_called()
         self.assertEqual(0, result["face_count"])
@@ -62,7 +67,7 @@ class DecodeOnceTests(unittest.TestCase):
         with patch("app.core.faces.read_image",
                    side_effect=AssertionError("should not decode")), \
              patch("app.core.faces._get_detector", return_value=MagicMock()), \
-             patch("app.core.faces._detect_at_scale", return_value=[]):
+             patch("app.core.faces._detect_region", return_value=[]):
             # rgb supplied → no read_image; no faces → clean zero result.
             self.assertEqual((0, 0.0, "none", 0.0),
                              faces.detect_faces("C:/x/a.jpg", rgb=rgb))

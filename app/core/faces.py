@@ -1,10 +1,17 @@
-"""Face detection using mediapipe Tasks API — multi-scale short-range model."""
+"""Face detection and expression analysis (mediapipe Tasks API).
+
+The bundled detector (BlazeFace short-range) shrinks whatever it is given to
+128x128, so over a whole photo it only sees faces wider than about a fifth of
+the frame. Smaller faces are found by running it over overlapping tiles of a
+working copy (RANK-02).
+"""
 import logging
 import os
 import sys
 import tempfile
 import threading
 import urllib.request
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -40,15 +47,22 @@ _MODELS = {
     },
 }
 
-# Downscale factors for multi-scale detection.
-# Original image catches close-up faces; downscaled versions catch distant ones.
-_DOWNSCALE_FACTORS = [0.5, 0.25]
+# Tiled detection (RANK-02). Tile sizes are fractions of the working copy's long
+# side: together they cover faces from close-up down to ~2% of the photo's width.
+_WORKING_LONG_SIDE = 1600
+_TILE_DIVISORS = (2, 4, 6.5)
+_TILE_STRIDE = 0.6      # neighbouring tiles overlap by 40%, so no face is only ever cut in half
+_MIN_TILE = 96          # below this a tile is mostly upscaling blur
+# A face wider than this share of the photo's short side barely fits in a tile, so
+# the whole-photo pass is trusted to judge it alone.
+_FRAME_FILLING = 0.5
 
 # QUAL-01: minimum detector confidence a detection must reach to be counted.
 # The mediapipe detector runs with a permissive 0.3 floor; this post-filter is
 # the user-tunable threshold that keeps low-confidence false faces from
-# inflating the quality score. Set once (main thread) before the face pool
-# starts, then read by worker threads.
+# inflating the quality score. The detector's own score must clear a stricter
+# bar derived from it (_required_score). Set once (main thread) before the face
+# pool starts, then read by worker threads.
 DEFAULT_FACE_MIN_CONFIDENCE = 0.5
 _min_confidence = DEFAULT_FACE_MIN_CONFIDENCE
 
@@ -65,15 +79,30 @@ def get_min_confidence() -> float:
     return _min_confidence
 
 
-def _detection_confidence(det) -> float:
-    """Detection confidence in [0,1]; 1.0 (never filtered) if unavailable."""
-    cats = getattr(det, "categories", None)
-    if cats:
-        try:
-            return float(cats[0].score)
-        except (IndexError, AttributeError, TypeError, ValueError):
-            return 1.0
-    return 1.0
+def _required_score() -> float:
+    """The detector score a face must reach, given the user's threshold.
+
+    A photo is ~100 tiles, so the detector gets ~100 chances to mistake a hand
+    or a patterned fabric for a face. Checked by eye on 141 event photos: at
+    0.5-0.6 nearly every hit was false, at 0.7-0.8 about a quarter, at 0.8 and
+    above 2 of 341. The default threshold of 0.5 therefore maps to 0.8.
+    """
+    return 0.6 + 0.4 * _min_confidence
+
+
+@dataclass(frozen=True)
+class FaceBox:
+    """One face, in pixels of the full-size photo."""
+    x: float
+    y: float
+    width: float
+    height: float
+    score: float
+    close: bool     # seen in the whole-photo pass, i.e. it fills a big part of the frame
+
+    @property
+    def area(self) -> float:
+        return self.width * self.height
 
 
 def _bundled_model_path(filename: str):
@@ -149,81 +178,105 @@ def _get_detector():
     return detector
 
 
-def _filter_confident(detections):
-    """Drop detections below the current confidence threshold (QUAL-01)."""
-    if not detections:
-        return []
-    return [d for d in detections if _detection_confidence(d) >= _min_confidence]
+def _tile_starts(length: int, tile: int) -> list[int]:
+    """Evenly spaced tile positions covering `length`, flush with both ends."""
+    if tile >= length:
+        return [0]
+    count = int(np.ceil((length - tile) / (tile * _TILE_STRIDE))) + 1
+    return [round(i * (length - tile) / (count - 1)) for i in range(count)]
 
 
-def _detect_at_scale(detector, rgb, scale: float):
-    """Run face detection on a scaled version of the image.
+def _same_face(a: FaceBox, b: FaceBox) -> bool:
+    """True if two boxes cover the same face, including a partial view of it."""
+    overlap_w = min(a.x + a.width, b.x + b.width) - max(a.x, b.x)
+    overlap_h = min(a.y + a.height, b.y + b.height) - max(a.y, b.y)
+    if overlap_w <= 0 or overlap_h <= 0:
+        return False
+    shared = overlap_w * overlap_h
+    return (shared / (a.area + b.area - shared) > 0.3
+            or shared / min(a.area, b.area) > 0.6)
 
-    Returns list of detections with bounding boxes mapped back to original coords.
-    """
+
+def _merge_boxes(boxes: list[FaceBox]) -> list[FaceBox]:
+    """Collapse repeat sightings of a face into its most confident box."""
+    merged: list[FaceBox] = []
+    for box in sorted(boxes, key=lambda b: (-b.score, b.y, b.x, b.width, b.height)):
+        for i, kept in enumerate(merged):
+            if _same_face(box, kept):
+                if box.close and not kept.close:
+                    merged[i] = replace(kept, close=True)
+                break
+        else:
+            merged.append(box)
+    return merged
+
+
+def _detect_region(detector, rgb, x: int, y: int, size: int) -> list[tuple]:
+    """Raw detections in one square of `rgb`, as (x, y, w, h, score) in its pixels."""
     import mediapipe as mp
 
-    if scale >= 1.0:
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-        result = detector.detect(mp_image)
-        return _filter_confident(result.detections)
-
-    h, w = rgb.shape[:2]
-    new_w = max(int(w * scale), 1)
-    new_h = max(int(h * scale), 1)
-    scaled = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
-    scaled = np.ascontiguousarray(scaled)
-    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=scaled)
-    result = detector.detect(mp_image)
-
-    confident = _filter_confident(result.detections)
-    if not confident:
-        return []
-    result_detections = confident
-
-    # Map bounding boxes back to original image coordinates
-    inv_scale = 1.0 / scale
-    mapped = []
-    for det in result_detections:
+    part = np.ascontiguousarray(rgb[y:y + size, x:x + size])
+    result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=part))
+    found = []
+    for det in result.detections or []:
         bb = det.bounding_box
-        bb.origin_x = int(bb.origin_x * inv_scale)
-        bb.origin_y = int(bb.origin_y * inv_scale)
-        bb.width = int(bb.width * inv_scale)
-        bb.height = int(bb.height * inv_scale)
-        mapped.append(det)
-
-    return mapped
+        found.append((bb.origin_x + x, bb.origin_y + y, bb.width, bb.height,
+                      float(det.categories[0].score)))
+    return found
 
 
-def _bb_iou(bb1, bb2) -> float:
-    """Compute Intersection over Union for two bounding boxes."""
-    x1 = max(bb1.origin_x, bb2.origin_x)
-    y1 = max(bb1.origin_y, bb2.origin_y)
-    x2 = min(bb1.origin_x + bb1.width, bb2.origin_x + bb2.width)
-    y2 = min(bb1.origin_y + bb1.height, bb2.origin_y + bb2.height)
+def find_faces(rgb) -> list[FaceBox]:
+    """Every face in a decoded photo, most confident first.
 
-    if x1 >= x2 or y1 >= y2:
-        return 0.0
+    One pass over the whole photo catches close-ups; overlapping tiles of three
+    sizes catch everyone else.
+    """
+    h, w = rgb.shape[:2]
+    if h == 0 or w == 0:
+        return []
+    detector = _get_detector()
 
-    intersection = (x2 - x1) * (y2 - y1)
-    area1 = bb1.width * bb1.height
-    area2 = bb2.width * bb2.height
-    union = area1 + area2 - intersection
+    scale = min(1.0, _WORKING_LONG_SIDE / max(h, w))
+    work = rgb
+    if scale < 1.0:
+        work = cv2.resize(rgb, (max(round(w * scale), 1), max(round(h * scale), 1)),
+                          interpolation=cv2.INTER_AREA)
+    work_h, work_w = work.shape[:2]
+    long_side = max(work_h, work_w)
 
-    return intersection / union if union > 0 else 0.0
+    boxes: list[FaceBox] = []
+
+    def collect(found, bar: float, close: bool) -> None:
+        for x, y, bw, bh, score in found:
+            if score >= bar and bw > 0 and bh > 0:
+                boxes.append(FaceBox(x / scale, y / scale, bw / scale, bh / scale, score, close))
+
+    # The whole-photo pass is let in at the looser bar to mark a face the tiles
+    # are sure of as close. On its own it must clear `required`, unless the face
+    # fills the frame.
+    required = _required_score()
+    collect(_detect_region(detector, work, 0, 0, long_side), _min_confidence, True)
+    for divisor in _TILE_DIVISORS:
+        tile = round(long_side / divisor)
+        if tile < _MIN_TILE:
+            break
+        for y in _tile_starts(work_h, tile):
+            for x in _tile_starts(work_w, tile):
+                collect(_detect_region(detector, work, x, y, tile), required, False)
+    return [b for b in _merge_boxes(boxes)
+            if b.score >= required or b.width >= _FRAME_FILLING * min(h, w)]
 
 
-def _merge_detections(existing, new_dets, iou_threshold=0.3):
-    """Add new detections that don't overlap with existing ones."""
-    merged = list(existing)
-    for det in new_dets:
-        overlaps = any(
-            _bb_iou(det.bounding_box, e.bounding_box) > iou_threshold
-            for e in merged
-        )
-        if not overlaps:
-            merged.append(det)
-    return merged
+# A face at least this fraction of the largest face's area is a subject of the
+# photo; anything smaller is a bystander.
+_PRIMARY_AREA_FRACTION = 0.25
+
+
+def _primary_faces(boxes: list[FaceBox]) -> list[FaceBox]:
+    if not boxes:
+        return []
+    bar = max(b.area for b in boxes) * _PRIMARY_AREA_FRACTION
+    return [b for b in boxes if b.area >= bar]
 
 
 def _compute_isolation(face_areas: list[float]) -> float:
@@ -237,8 +290,7 @@ def _compute_isolation(face_areas: list[float]) -> float:
         return 1.0
 
     largest = max(face_areas)
-    # Faces >= 25% of the largest face are "primary" (intentional subjects)
-    primary_area = sum(a for a in face_areas if a >= largest * 0.25)
+    primary_area = sum(a for a in face_areas if a >= largest * _PRIMARY_AREA_FRACTION)
     total_area = sum(face_areas)
 
     return round(primary_area / total_area, 4) if total_area > 0 else 1.0
@@ -313,20 +365,30 @@ def _compute_head_pose_frontal(matrix) -> float:
         return 0.0
 
 
-def detect_faces(filepath: str, rgb=None) -> tuple[int, float, str, float]:
-    """Detect faces using multi-scale short-range detection.
+def _summarize_faces(boxes: list[FaceBox], shape) -> tuple[int, float, str, float]:
+    """(face_count, face_area_ratio, face_distance, subject_isolation) for a photo."""
+    if not boxes:
+        return 0, 0.0, "none", 0.0
+    areas = [b.area for b in boxes]
+    return (
+        len(boxes),
+        round(sum(areas) / float(shape[0] * shape[1]), 4),
+        "close" if any(b.close for b in boxes) else "far",
+        _compute_isolation(areas),
+    )
 
-    Runs detection at all scales, merges overlapping detections, and
-    computes a subject isolation score based on face size distribution.
+
+def detect_faces(filepath: str, rgb=None) -> tuple[int, float, str, float]:
+    """Find the faces in a photo and summarize them.
 
     Pass a pre-decoded RGB array as ``rgb`` to reuse a decode the caller
     already did (PERF-03); otherwise the image is read from ``filepath``.
 
     Returns:
         (face_count, face_area_ratio, face_distance, subject_isolation)
-        face_distance: "close" if original-scale model found faces,
-                       "far" if only a downscaled pass found faces,
-                       "none" if no faces found at any scale.
+        face_distance: "close" if a face is big enough for the whole-photo pass,
+                       "far" if only the tiled passes found faces,
+                       "none" if no faces were found.
         subject_isolation: 1.0 for clean compositions, < 1.0 when
                           small background faces dilute the primary subject.
                           0.0 when no faces found.
@@ -337,65 +399,8 @@ def detect_faces(filepath: str, rgb=None) -> tuple[int, float, str, float]:
             if img is None:
                 log.warning("Cannot read image for face detection: %s", filepath)
                 return 0, 0.0, "none", 0.0
-            if img.shape[0] == 0 or img.shape[1] == 0:
-                return 0, 0.0, "none", 0.0
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-
-        h, w = rgb.shape[:2]
-        if h == 0 or w == 0:
-            return 0, 0.0, "none", 0.0
-
-        image_area = float(h * w)
-        detector = _get_detector()
-
-        # Detect at original scale (close-up faces)
-        detections = _detect_at_scale(detector, rgb, 1.0)
-        face_distance = "close" if detections else "none"
-
-        if detections:
-            # Also check downscaled versions for background bystanders
-            for scale in _DOWNSCALE_FACTORS:
-                if w * scale < 128 or h * scale < 128:
-                    continue
-                extra = _detect_at_scale(detector, rgb, scale)
-                if extra:
-                    detections = _merge_detections(detections, extra)
-        else:
-            # No close-up faces — try downscaled for distant subjects
-            for scale in _DOWNSCALE_FACTORS:
-                if w * scale < 128 or h * scale < 128:
-                    continue
-                detections = _detect_at_scale(detector, rgb, scale)
-                if detections:
-                    face_distance = "far"
-                    # Check even smaller scales for more background faces
-                    remaining = [s for s in _DOWNSCALE_FACTORS if s < scale]
-                    for s2 in remaining:
-                        if w * s2 < 128 or h * s2 < 128:
-                            continue
-                        extra = _detect_at_scale(detector, rgb, s2)
-                        if extra:
-                            detections = _merge_detections(detections, extra)
-                    break
-
-        if not detections:
-            return 0, 0.0, "none", 0.0
-
-        face_count = len(detections)
-        face_areas = [
-            d.bounding_box.width * d.bounding_box.height
-            for d in detections
-        ]
-        total_face_area = sum(face_areas)
-        isolation = _compute_isolation(face_areas)
-
-        return (
-            face_count,
-            round(total_face_area / image_area, 4),
-            face_distance,
-            isolation,
-        )
-
+        return _summarize_faces(find_faces(rgb), rgb.shape)
     except Exception as e:
         log.warning("Face detection failed for %s: %s", filepath, e)
         return 0, 0.0, "none", 0.0
@@ -487,118 +492,81 @@ def _extract_blendshape_scores(face_blendshapes, facial_transformation_matrixes=
     )
 
 
-def _analyze_cropped_faces(rgb, landmarker) -> tuple[float, float, float, float]:
-    """Crop each detected face, upscale, and run landmarker on each crop."""
+_CROP_SIZE = 512    # small face crops are enlarged to this for the landmarker
+
+
+def _central_face(face_landmarks) -> int:
+    """Index of the face nearest the middle of a crop (a neighbour may be in it too)."""
+    def distance(landmarks) -> float:
+        cx = sum(p.x for p in landmarks) / len(landmarks)
+        cy = sum(p.y for p in landmarks) / len(landmarks)
+        return (cx - 0.5) ** 2 + (cy - 0.5) ** 2
+    return min(range(len(face_landmarks)), key=lambda i: distance(face_landmarks[i]))
+
+
+def _analyze_face(rgb, box: FaceBox, landmarker):
+    """Expression scores for one face, or None if its features can't be read
+    (turned away, covered, too blurred)."""
     import mediapipe as mp
 
     h, w = rgb.shape[:2]
-    detector = _get_detector()
+    # A square around the face with half a face of context on every side. Where
+    # the photo ends, the missing part is filled in, so the face stays central.
+    side = max(box.width, box.height) * 2.0
+    left, top = int(box.x + box.width / 2 - side / 2), int(box.y + box.height / 2 - side / 2)
+    right, bottom = int(left + side), int(top + side)
+    crop = rgb[max(0, top):min(h, bottom), max(0, left):min(w, right)]
+    if crop.size == 0:
+        return None
+    crop = cv2.copyMakeBorder(
+        crop, max(0, -top), max(0, bottom - h), max(0, -left), max(0, right - w),
+        cv2.BORDER_REPLICATE)
+    if crop.shape[0] < _CROP_SIZE:
+        crop = cv2.resize(crop, (_CROP_SIZE, _CROP_SIZE), interpolation=cv2.INTER_CUBIC)
 
-    # Detect faces using multi-scale approach with merging
-    detections = _detect_at_scale(detector, rgb, 1.0)
-    for scale in _DOWNSCALE_FACTORS:
-        if w * scale < 128 or h * scale < 128:
-            continue
-        extra = _detect_at_scale(detector, rgb, scale)
-        if extra:
-            detections = _merge_detections(detections, extra) if detections else extra
-
-    if not detections:
-        return 0.0, 0.0, 0.0, 0.0
-
-    all_eyes = []
-    all_smile = []
-    all_naturalness = []
-    all_frontal = []
-    target_size = 512
-
-    for det in detections:
-        bb = det.bounding_box
-        # Add 50% padding around the face for context
-        pad_w = int(bb.width * 0.5)
-        pad_h = int(bb.height * 0.5)
-        x1 = max(0, bb.origin_x - pad_w)
-        y1 = max(0, bb.origin_y - pad_h)
-        x2 = min(w, bb.origin_x + bb.width + pad_w)
-        y2 = min(h, bb.origin_y + bb.height + pad_h)
-
-        crop = rgb[y1:y2, x1:x2]
-        if crop.size == 0:
-            continue
-
-        # Upscale small crops so the landmarker has enough detail
-        crop_h, crop_w = crop.shape[:2]
-        scale = target_size / max(crop_h, crop_w)
-        if scale > 1.0:
-            new_w = int(crop_w * scale)
-            new_h = int(crop_h * scale)
-            crop = cv2.resize(crop, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
-
-        # Ensure contiguous array for mediapipe
-        crop = np.ascontiguousarray(crop)
-        crop_mp = mp.Image(image_format=mp.ImageFormat.SRGB, data=crop)
-        crop_result = landmarker.detect(crop_mp)
-
-        if crop_result.face_blendshapes:
-            eyes, smile, natural, frontal = _extract_blendshape_scores(
-                crop_result.face_blendshapes,
-                crop_result.facial_transformation_matrixes
-            )
-            all_eyes.append(eyes)
-            all_smile.append(smile)
-            all_naturalness.append(natural)
-            all_frontal.append(frontal)
-
-    if not all_eyes:
-        return 0.0, 0.0, 0.0, 0.0
-
-    # Each crop is one face, so aggregate across crops the same way as across
-    # faces in a single result: every signal leans to the worst face (O5), so
-    # a group shot with one bad face is honestly penalized.
-    return (
-        round(_worst_leaning(all_eyes), 4),
-        round(_worst_leaning(all_smile), 4),
-        round(_worst_leaning(all_naturalness), 4),
-        round(_worst_leaning(all_frontal), 4),
-    )
+    result = landmarker.detect(
+        mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(crop)))
+    if not result.face_blendshapes:
+        return None
+    i = _central_face(result.face_landmarks)
+    matrices = result.facial_transformation_matrixes
+    return result.face_blendshapes[i], matrices[i] if matrices else None
 
 
-def analyze_expressions(filepath: str, rgb=None) -> tuple[float, float, float, float]:
+def analyze_expressions(filepath: str, rgb=None, boxes=None) -> tuple[float, float, float, float]:
     """Analyze face expressions and head pose.
 
-    Tries the full image first. If the landmarker can't find faces
-    (common with distant/small faces), crops and upscales each detected
-    face region and retries.
+    Every subject's face is cropped and read on its own, however many there are.
+    Bystanders (see _primary_faces) are left out: these signals lean to the
+    worst face, and a passer-by blinking must not sink the photo.
 
-    Pass a pre-decoded RGB array as ``rgb`` to reuse the caller's decode
-    (PERF-03); otherwise the image is read from ``filepath``.
+    Pass a pre-decoded RGB array as ``rgb`` and the faces already found as
+    ``boxes`` to reuse the caller's work (PERF-03).
 
     Returns:
         (eyes_open, smile, expression_naturalness, head_pose_frontal)
-        All scores in range [0.0, 1.0], averaged across detected faces.
-        Returns (0.0, 0.0, 0.0, 0.0) on error or if no faces found.
+        All scores in range [0.0, 1.0], leaning to the worst face.
+        Returns (0.0, 0.0, 0.0, 0.0) on error or if no face could be read.
     """
     try:
-        import mediapipe as mp
-
         if rgb is None:
             img = read_image(filepath)
             if img is None:
                 return 0.0, 0.0, 0.0, 0.0
             rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        if boxes is None:
+            boxes = find_faces(rgb)
+        if not boxes:
+            return 0.0, 0.0, 0.0, 0.0
 
         landmarker = _get_landmarker()
-        result = landmarker.detect(mp_image)
-
-        if result.face_blendshapes:
-            return _extract_blendshape_scores(
-                result.face_blendshapes,
-                result.facial_transformation_matrixes
-            )
-
-        # Full-image landmarker didn't find faces — crop+upscale fallback
-        return _analyze_cropped_faces(rgb, landmarker)
+        read = [r for r in (_analyze_face(rgb, b, landmarker) for b in _primary_faces(boxes))
+                if r is not None]
+        if not read:
+            return 0.0, 0.0, 0.0, 0.0
+        return _extract_blendshape_scores(
+            [shapes for shapes, _ in read],
+            [matrix for _, matrix in read if matrix is not None])
 
     except Exception as e:
         log.warning("Expression analysis failed for %s: %s", filepath, e)
@@ -613,8 +581,8 @@ def analyze_photo(filepath: str) -> dict:
     run in a ThreadPoolExecutor. Expression analysis is skipped when no
     face is found, sparing the expensive landmarker on scenery shots.
 
-    Decodes the image once here and reuses the RGB array for both detection
-    and expression analysis (PERF-03) instead of decoding it twice.
+    Decodes the image and finds its faces once, and reuses both for expression
+    analysis (PERF-03).
     """
     result = {
         "face_count": 0,
@@ -631,13 +599,18 @@ def analyze_photo(filepath: str) -> dict:
         return result
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
-    face_count, area, dist, isolation = detect_faces(filepath, rgb=rgb)
+    try:
+        boxes = find_faces(rgb)
+    except Exception as e:
+        log.warning("Face detection failed for %s: %s", filepath, e)
+        return result
+    face_count, area, dist, isolation = _summarize_faces(boxes, rgb.shape)
     result["face_count"] = face_count
     result["face_area_ratio"] = area
     result["face_distance"] = dist
     result["subject_isolation"] = isolation
     if face_count > 0:
-        eyes, smile, natural, frontal = analyze_expressions(filepath, rgb=rgb)
+        eyes, smile, natural, frontal = analyze_expressions(filepath, rgb=rgb, boxes=boxes)
         result["eyes_open"] = eyes
         result["smile"] = smile
         result["expression_naturalness"] = natural

@@ -6,7 +6,7 @@ A local-first Windows desktop application for cleaning and organizing large batc
 
 - **Duplicate Detection** — finds exact duplicates (SHA256) and near-duplicates (perceptual hash)
 - **Quality Scoring** — ranks photos by sharpness, brightness, face presence, expressions, composition, and head pose
-- **Face Detection** — multi-scale face detection catches both close-up and distant faces
+- **Face Detection** — finds close-up faces and small ones in group and event photos
 - **Expression Analysis** — scores eyes-open, smile, expression naturalness, and head pose via Face Landmarker blendshapes and transformation matrix
 - **Subject Isolation** — penalizes photos with random background bystanders (group photos are not penalized)
 - **Event Grouping** — groups photos into time-based events using EXIF date/time
@@ -96,8 +96,8 @@ The scan pipeline runs in the background with live progress:
 2. **Hash** — computes SHA256 for exact duplicate detection
 3. **Perceptual Hash** — computes pHash for near-duplicate detection
 4. **Score** — measures sharpness and brightness for each photo
-5. **Face Detection** — multi-scale detection (original + downscaled) for close-up and distant faces
-6. **Expression Analysis** — eyes-open and smile scoring for photos with faces
+5. **Face Detection** — searches the whole photo for close-ups, then overlapping parts of it for small faces
+6. **Expression Analysis** — eyes-open and smile scoring for the main faces in a photo, each read on its own; small background faces are left out
 7. **EXIF Events** — groups photos by time proximity using EXIF timestamps
 8. **Cluster** — groups near-duplicates by perceptual-hash similarity **and** capture-time proximity: two photos are only grouped if their pHashes are close **and** they were taken within ~30 minutes of each other, so a coincidental hash collision between shots from different days/occasions no longer lands them in the same group. (Exact byte-identical duplicates are grouped regardless of time.)
 9. **Suggest** — marks the best N photos per cluster as KEEP, rest as ARCHIVE. Genuinely low-quality photos (blurry, or too dark/blown-out to use) — including a whole similar group where *every* frame is junk — are left flagged as **undecided (REVIEW)** rather than auto-kept or auto-moved, so you make the final call
@@ -214,8 +214,8 @@ score = 0.45 * sharpness_norm      # min(1, log(sharpness+1) / log(1001))
 | **Sharpness** | 45% | Contrast-normalized variance of the Laplacian (focus). Normalizing by image contrast means a darker exposure of the same shot does not read as "blurrier". Log-compressed and capped at a reference of 1000 (decisively sharp). |
 | **Exposure** | 13% | Peaks at mid-gray (128). Overexposed (blown-out) frames are penalized exactly like underexposed ones. |
 | **Face count** | 10% | Number of detected faces, capped at 3, scaled to [0, 1]. |
-| **Eyes open** | 12% | Average eyes-open score across faces (0 = closed, 1 = open). |
-| **Smile** | 9% | Average smile score across faces (0 = neutral, 1 = smiling). |
+| **Eyes open** | 12% | Eyes-open score of the main faces, leaning to the worst one so a single blink counts (0 = closed, 1 = open). |
+| **Smile** | 9% | Smile score of the main faces, leaning to the worst one (0 = neutral, 1 = smiling). |
 | **Subject isolation** | 5% | Composition cleanliness — 1.0 for clean portraits and uniform groups, < 1.0 when small background bystanders are detected. |
 | **Expression naturalness** | 4% | Penalizes awkward/unflattering expressions (squinting, frowning, mid-speech, jaw tension). 1.0 = natural/relaxed, lower = awkward. |
 | **Head pose frontal** | 2% | Rewards frontal, flattering head angles. 1.0 = frontal (yaw≈0, pitch≈0, roll≈0), lower = extreme angles (profile, looking up/down). |
@@ -278,7 +278,7 @@ photo-brain/
       scanner.py                # Scan phase functions (hash, score, faces, dates, cluster, verdicts)
       pipeline.py               # The scan pipeline, shared by the app and the ranking scorecard
       ranking_eval.py           # Ranking scorecard: moments, labels, metrics, baseline gate
-      faces.py                  # Multi-scale face detection + expression analysis (mediapipe)
+      faces.py                  # Face detection (whole photo + tiles) + expression analysis (mediapipe)
       events.py                 # EXIF date/time extraction + event grouping
       thumbnails.py             # Thumbnail cache management
       session_store.py          # SQLite persistence layer (schema v7)
@@ -327,7 +327,7 @@ your-photos/
 - **Single undo level** — only the most recent apply operation can be undone
 - **No RAW support** — JPEG, PNG, WEBP, and HEIC/HEIF are supported; camera RAW is not
 - **Flat output structure** — files moved to output folders do not preserve their original subdirectory hierarchy
-- **Expression analysis on close-up faces only** — distant faces are detected but too small for reliable blendshape extraction
+- **Faces turned fully away, mostly covered or narrower than about 2% of the photo** may not be found, and a face whose features can't be made out gets no expression score
 - **Windows only** — built and tested for Windows 10/11
 
 ## License
