@@ -25,6 +25,13 @@ from app.core.people import (
 _RECOGNISED = 0.45
 _LOOK_ALIKE = 0.35
 
+# People this alike who are never in one photo are probably one person: side-on, in
+# sunglasses, in coloured light. In five events this found 5 such groups of one of four
+# people and no wrong one; a sister, as alike, was in 45 of 57 photos together with them.
+_SAME_PERSON = 0.37
+_SAME_PERSON_ELSEWHERE = 0.40       # compared with their photos from other folders
+_TOGETHER = 0.1                     # share of photos; faces are sometimes mixed up
+
 # A face that is in no family group may still be family: very like them, or fairly
 # like them and like nobody else. On 141 photos of two people this sent 17 of the 22
 # photos their groups missed to the user's check, and about 4% of unrelated ones.
@@ -36,6 +43,8 @@ _SOMEBODY = 3       # photos somebody must be in to count as "somebody else"
 # them too: turned away, hidden, or too small to find.
 _NEIGHBOUR_SECONDS = 10
 _NEIGHBOUR_ALIKE = 16
+
+_COMPARED = 200     # of somebody's faces, evenly spread over the folder; more adds only time
 
 _SAME_FACE = 0.98   # an example this alike came from the same picture
 
@@ -150,24 +159,49 @@ class FolderPeople:
 
         Often the same person again: side-on, in sunglasses, or as a child.
         """
-        chosen = set(chosen)
-        found = {}
+        chosen = set(chosen) & set(self._members)
+        found: dict[int, float] = {}
         for one in chosen:
-            examples = self._vectors[self._members[one]]
-            photos = {self._photo_of[i] for i in self._members[one]}
-            for other, members in self._members.items():
-                together = len(photos & {self._photo_of[i] for i in members})
-                if other in chosen or together > 0.1 * len(members):
-                    continue
-                score = float(likeness(self._vectors[members], examples).mean())
-                if score >= _LOOK_ALIKE:
-                    found[other] = max(score, found.get(other, 0.0))
+            alike = self._apart_and_alike(self._looks_of(one), {one}, chosen, _LOOK_ALIKE)
+            for other, score in alike.items():
+                found[other] = max(score, found.get(other, 0.0))
         return sorted(found, key=lambda g: (-found[g], g))
+
+    def _looks_of(self, person: int) -> np.ndarray:
+        """How somebody looks here, to compare others with."""
+        members = self._members[person]
+        if len(members) > _COMPARED:
+            members = members[np.linspace(0, len(members) - 1, _COMPARED).astype(int)]
+        return self._vectors[members]
+
+    def _apart_and_alike(self, examples: np.ndarray, person: set[int], chosen: set[int],
+                         bar: float) -> dict[int, float]:
+        """Who else is at least this much like the examples, and how much, leaving out
+        those in photos together with `person`: they can't be the same."""
+        photo_of = np.array(self._photo_of)
+        size = np.bincount(self._groups)
+        alike = np.bincount(self._groups, likeness(self._vectors, examples)) / np.maximum(size, 1)
+        with_them = np.isin(photo_of, photo_of[np.isin(self._groups, list(person))])
+        together = np.bincount(self._groups, with_them)
+        fits = (size > 0) & (alike >= bar) & (together <= _TOGETHER * size)
+        return {int(g): float(alike[g]) for g in np.flatnonzero(fits) if g not in chosen}
+
+    def _probably_family(self, chosen: set[int]) -> set[int]:
+        """People not chosen who are most likely one of the chosen after all."""
+        found: set[int] = set()
+        for one in chosen:
+            found.update(self._apart_and_alike(self._looks_of(one), {one}, chosen, _SAME_PERSON))
+        known = {g: self._known_as(g) for g in chosen}
+        for person in self._known:
+            if person.is_family and len(person.examples):
+                here = {g for g, who in known.items() if who is person}
+                found.update(self._apart_and_alike(person.examples, here, chosen, _SAME_PERSON_ELSEWHERE))
+        return found
 
     # ── what the user said ──
     def learn(self, chosen: Iterable[int]) -> tuple[list[KnownPerson], list[tuple[bool, np.ndarray]]]:
         """(changed, added) known people after the user chose their family here."""
-        chosen = set(chosen)
+        chosen = set(chosen) & set(self._members)
         examples = {person.id: person.examples for person in self._known}
         is_family = {person.id: person.is_family for person in self._known}
         added: list[tuple[bool, np.ndarray]] = []
@@ -210,7 +244,7 @@ class FolderPeople:
     # ── which photos ──
     def matches(self, chosen: Iterable[int]) -> dict[str, FamilyMatch]:
         """By photo id, every photo the chosen people are in or may be in."""
-        chosen = set(chosen)
+        chosen = set(chosen) & set(self._members)
         if not chosen:
             return {}
         surely = np.isin(self._groups, list(chosen))
@@ -223,14 +257,15 @@ class FolderPeople:
         return result
 
     def _may_be(self, chosen: set[int], surely: np.ndarray) -> np.ndarray:
-        like_family = likeness(self._vectors, self._vectors[surely])
+        like_family = likeness(self._vectors, np.concatenate([self._looks_of(one) for one in chosen]))
         others = [g for g, members in self._members.items() if g not in chosen
                   and len({self._photo_of[i] for i in members}) >= _SOMEBODY]
         somebody_else = np.zeros(len(self._vectors), dtype=bool)
         if others:
             directions = centres_of(self._vectors, self._groups)[others]
             somebody_else = (self._vectors @ directions.T).max(axis=1) >= JOIN
-        return ~surely & ((like_family >= _MAY_BE)
+        return ~surely & (np.isin(self._groups, list(self._probably_family(chosen)))
+                          | (like_family >= _MAY_BE)
                           | ((like_family >= _MAY_BE_NOBODY_ELSE) & ~somebody_else))
 
     def _by_photo(self, wanted: np.ndarray) -> dict[int, tuple[Face, ...]]:

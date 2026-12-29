@@ -16,7 +16,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from tests import private_profile  # noqa: F401  (never the user's real family)
-from app.core import faces, people
+from app.core import faces, family, people
 from app.core.auto_shortlist import NOT_FAMILY, Amount, suggest
 from app.core.family import FamilyMatch, FolderPeople, judge_family_face, judge_family_photo
 from app.core.known_people import KnownPeople
@@ -157,6 +157,66 @@ class WhichPhotosTests(unittest.TestCase):
         mum = next(p.number for p in found.people if "p3" in p.photo_ids)
         self.assertIn(_person_in(found, "p10", "p11"), found.look_alikes({mum}))
         self.assertNotIn(_person_in(found, "p12", "p13", "p14"), found.look_alikes({mum}))
+
+
+class SamePersonLooksDifferentTests(unittest.TestCase):
+    """Side-on or in sunglasses somebody becomes a second person. If the two are never
+    in one photo, the user is asked; a relative, as alike, stands beside them."""
+
+    def setUp(self):
+        # Made-up faces vary less than real ones: this alike, they are still two people.
+        limit = patch.object(family, "_SAME_PERSON", 0.30)
+        limit.start()
+        self.addCleanup(limit.stop)
+
+    def _crowd(self, together):
+        crowd = Crowd()
+        for _ in range(4):
+            crowd.add("dad")
+        crowd.between("dad", "alike", 0.54)
+        for k in range(4):
+            crowd.add("alike", *(["dad"] if k < together else []))
+        crowd.add("guest")
+        return crowd
+
+    def test_never_together_is_shown_for_a_check(self):
+        crowd = self._crowd(together=0)
+        found = crowd.look()
+        dad, alike = _person_in(found, "p0", "p1", "p2", "p3"), _person_in(found, "p4", "p5", "p6", "p7")
+        self.assertNotEqual(dad, alike)
+        matches = found.matches({dad})
+        self.assertEqual({"p0": True, "p1": True, "p2": True, "p3": True,
+                          "p4": False, "p5": False, "p6": False, "p7": False},
+                         {i: m.sure for i, m in matches.items()})
+        self.assertTrue(all(matches[i].faces for i in ("p4", "p5", "p6", "p7")))
+
+    def test_a_relative_seen_together_is_somebody_else(self):
+        found = self._crowd(together=2).look()
+        dad = _person_in(found, "p0", "p1", "p2", "p3", "p4", "p5")
+        self.assertEqual({"p0", "p1", "p2", "p3", "p4", "p5"}, set(found.matches({dad})))
+
+    def test_photos_from_other_folders_help(self):
+        """Side-on here is like the examples from elsewhere, not like the few faces here."""
+        crowd = Crowd()
+        front = [crowd.face("dad") for _ in range(4)]
+        crowd.between("dad", "side", 0.5)
+        crowd.between("side", "younger", 0.75)
+        for _ in range(3):
+            crowd.add("dad")
+        for _ in range(3):
+            crowd.add("younger")
+        crowd.add("guest")
+        with tempfile.TemporaryDirectory() as folder:
+            store = KnownPeople(os.path.join(folder, "people.db"))
+            store.save([], [(True, np.array(front + [crowd.face("side") for _ in range(4)]))])
+            found = crowd.look(store.everyone())
+            matches = found.matches({_person_in(found, "p0", "p1", "p2")})
+        self.assertEqual([False] * 3, [matches[i].sure for i in ("p3", "p4", "p5")])
+        self.assertNotIn("p6", matches)
+
+    def test_somebody_no_longer_in_the_folder_is_ignored(self):
+        found = _party().look()
+        self.assertEqual({}, found.matches({987}))
 
 
 class RememberingTests(unittest.TestCase):
