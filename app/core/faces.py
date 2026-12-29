@@ -19,6 +19,7 @@ from scipy.spatial.transform import Rotation
 
 from app.core.image_io import read_image
 from app.core.models import Face
+from app.core.offline import load_mediapipe
 from app.core.sharpness import average_face_sharpness, one_face_sharpness
 
 log = logging.getLogger("photobrain.faces")
@@ -197,7 +198,7 @@ def _get_detector():
     """Get or create this thread's face detector."""
     detector = getattr(_thread_local, "detector", None)
     if detector is None:
-        import mediapipe as mp
+        mp = load_mediapipe()
         model_path = _get_model_path("detector")
         opts = mp.tasks.vision.FaceDetectorOptions(
             base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
@@ -240,7 +241,7 @@ def _merge_boxes(boxes: list[FaceBox]) -> list[FaceBox]:
 
 def _detect_region(detector, rgb, x: int, y: int, size: int) -> list[tuple]:
     """Raw detections in one square of `rgb`, as (x, y, w, h, score, points) in its pixels."""
-    import mediapipe as mp
+    mp = load_mediapipe()
 
     part = np.ascontiguousarray(rgb[y:y + size, x:x + size])
     part_h, part_w = part.shape[:2]
@@ -483,7 +484,7 @@ def _get_landmarker():
     """Get or create this thread's FaceLandmarker for expression analysis."""
     landmarker = getattr(_thread_local, "landmarker", None)
     if landmarker is None:
-        import mediapipe as mp
+        mp = load_mediapipe()
         model_path = _get_model_path("landmarker")
         opts = mp.tasks.vision.FaceLandmarkerOptions(
             base_options=mp.tasks.BaseOptions(model_asset_path=model_path),
@@ -580,7 +581,7 @@ def _central_face(face_landmarks) -> int:
 def _analyze_face(rgb, box: FaceBox, landmarker):
     """Expression scores for one face, or None if its features can't be read
     (turned away, covered, too blurred)."""
-    import mediapipe as mp
+    mp = load_mediapipe()
 
     crop = _square_around(rgb, box, 2.0, cv2.BORDER_REPLICATE)
     if crop is None:
