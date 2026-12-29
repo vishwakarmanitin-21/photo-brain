@@ -41,6 +41,7 @@ class AppSettings:
     K_FACE_CONF = "scan/face_min_confidence"
     K_ZOOM = "review/zoom"
     K_HIDE_SINGLETONS = "review/hide_singletons"
+    K_AMOUNT = "final_check/amount"
 
     def __init__(self, settings: QSettings | None = None):
         self._s = settings or QSettings()
@@ -76,6 +77,14 @@ class AppSettings:
         self._s.setValue(self.K_EVENT_GAP, float(event_gap))
         self._s.setValue(self.K_FACES, bool(faces))
         self._s.setValue(self.K_FACE_CONF, float(face_min_confidence))
+
+    # ── Final check ──
+    def amount(self, default: str) -> str:
+        """How much to keep: a value of app.core.auto_shortlist.Amount."""
+        return str(self._s.value(self.K_AMOUNT) or default)
+
+    def save_amount(self, value: str) -> None:
+        self._s.setValue(self.K_AMOUNT, value)
 
     # ── Review preferences ──
     def zoom(self, default: int) -> int:

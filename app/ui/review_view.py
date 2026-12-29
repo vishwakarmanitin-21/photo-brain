@@ -22,6 +22,7 @@ from app.core.scoring import is_low_quality
 from app.ui.dialogs import ShortcutsHelpDialog
 from app.ui.compare_dialog import CompareDialog
 from app.ui.photo_viewer import PhotoViewer
+from app.ui.wrap_layout import WrapLayout
 from app.ui.image_loading import load_bounded_pixmap  # shared, upright, any format
 
 # Single source of truth for the review shortcuts — used to bind them AND
@@ -853,15 +854,16 @@ class ReviewView(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
 
         # ── Toolbar ──
-        toolbar = QHBoxLayout()
+        toolbar = WrapLayout()
 
-        self._back_btn = QPushButton("< Back")
+        self._back_btn = QPushButton("← Final check")
+        self._back_btn.setToolTip("Back to the summary of what is kept and set aside")
         self._back_btn.clicked.connect(self.back_requested.emit)
         toolbar.addWidget(self._back_btn)
 
         self._title_label = QLabel("Review")
         self._title_label.setStyleSheet("font-size: 14px; font-weight: bold;")
-        toolbar.addWidget(self._title_label, stretch=1)
+        toolbar.addWidget(self._title_label)
 
         self._compare_btn = QPushButton("⇆ Compare")
         self._compare_btn.setToolTip(
@@ -930,8 +932,10 @@ class ReviewView(QWidget):
         reset_btn.clicked.connect(lambda: self._zoom_slider.setValue(BASE_THUMB_SIZE))
         zoom_layout.addWidget(reset_btn)
 
-        toolbar.addLayout(zoom_layout)
-        toolbar.addSpacing(10)
+        zoom_box = QWidget()
+        zoom_layout.setContentsMargins(0, 0, 0, 0)
+        zoom_box.setLayout(zoom_layout)
+        toolbar.addWidget(zoom_box)
 
         # Interim delete: recycle only the DELETE-marked photos now, so a big
         # folder can be cleared gradually without applying everything.
@@ -966,7 +970,7 @@ class ReviewView(QWidget):
         layout.addLayout(toolbar)
 
         # ── Filter bar ──
-        filter_bar = QHBoxLayout()
+        filter_bar = WrapLayout()
 
         filter_bar.addWidget(QLabel("Faces:"))
         self._face_filter = QComboBox()
@@ -978,7 +982,6 @@ class ReviewView(QWidget):
         self._face_filter.setMinimumWidth(140)
         filter_bar.addWidget(self._face_filter)
 
-        filter_bar.addSpacing(15)
 
         # Expression filter (O5) — sort/segregate people photos by likability.
         filter_bar.addWidget(QLabel("Expression:"))
@@ -993,7 +996,6 @@ class ReviewView(QWidget):
         self._expr_filter.setMinimumWidth(150)
         filter_bar.addWidget(self._expr_filter)
 
-        filter_bar.addSpacing(15)
 
         filter_bar.addWidget(QLabel("Quality:"))
         self._quality_filter = QComboBox()
@@ -1007,7 +1009,6 @@ class ReviewView(QWidget):
         self._quality_filter.setMinimumWidth(150)
         filter_bar.addWidget(self._quality_filter)
 
-        filter_bar.addSpacing(15)
 
         # Duplicate-type filter (O4).
         filter_bar.addWidget(QLabel("Dups:"))
@@ -1021,7 +1022,6 @@ class ReviewView(QWidget):
         self._dup_filter.setMinimumWidth(140)
         filter_bar.addWidget(self._dup_filter)
 
-        filter_bar.addSpacing(15)
 
         # Hide single auto-keep photos — they need no decision and clutter
         # the list of real duplicate groups. (UX-08)
@@ -1033,7 +1033,6 @@ class ReviewView(QWidget):
         self._hide_singletons.toggled.connect(self._apply_filters)
         filter_bar.addWidget(self._hide_singletons)
 
-        filter_bar.addSpacing(15)
 
         filter_bar.addWidget(QLabel("Event:"))
         self._event_filter = QComboBox()
@@ -1042,7 +1041,6 @@ class ReviewView(QWidget):
         self._event_filter.setMinimumWidth(200)
         filter_bar.addWidget(self._event_filter)
 
-        filter_bar.addSpacing(15)
 
         # Filename search (FEAT-05).
         filter_bar.addWidget(QLabel("Search:"))
@@ -1058,7 +1056,6 @@ class ReviewView(QWidget):
         self._search_box.returnPressed.connect(self.flush_search)
         filter_bar.addWidget(self._search_box)
 
-        filter_bar.addSpacing(15)
 
         # Sort within the selected group (FEAT-05).
         filter_bar.addWidget(QLabel("Sort:"))
@@ -1067,7 +1064,6 @@ class ReviewView(QWidget):
         self._sort_combo.currentTextChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self._sort_combo)
 
-        filter_bar.addSpacing(15)
 
         # View scope (O1): one group at a time, or the whole batch ranked.
         filter_bar.addWidget(QLabel("View:"))
@@ -1083,7 +1079,6 @@ class ReviewView(QWidget):
         self._view_combo.setMinimumWidth(150)
         filter_bar.addWidget(self._view_combo)
 
-        filter_bar.addStretch()
 
         # Overall review progress (FEAT-05).
         self._progress_label = QLabel("")
@@ -1096,7 +1091,6 @@ class ReviewView(QWidget):
         self._thumb_status.setStyleSheet("font-size: 11px; color: gray;")
         filter_bar.addWidget(self._thumb_status)
 
-        filter_bar.addSpacing(10)
 
         self._filter_status = QLabel("")
         self._filter_status.setStyleSheet("font-size: 11px; color: #888;")
@@ -1146,11 +1140,10 @@ class ReviewView(QWidget):
         # turns into Keep/Archive/Delete-the-selection controls once 2+ photos
         # are picked (Ctrl/Shift+click). Makes multi-select discoverable and
         # mouse-driven, not keyboard-only.
-        sel_bar = QHBoxLayout()
+        sel_bar = WrapLayout()
         self._selection_count_label = QLabel("")
         self._selection_count_label.setStyleSheet("font-size: 12px;")
         sel_bar.addWidget(self._selection_count_label)
-        sel_bar.addSpacing(8)
 
         self._btn_select_all = QPushButton("Select All Shown")
         self._btn_select_all.setToolTip(
@@ -1185,12 +1178,11 @@ class ReviewView(QWidget):
         self._btn_clear_sel.clicked.connect(self._clear_selection)
         sel_bar.addWidget(self._btn_clear_sel)
 
-        sel_bar.addStretch()
         layout.addLayout(sel_bar)
         self._update_selection_bar()  # initial idle state (tip + Select All)
 
         # ── Action buttons row ──
-        actions = QHBoxLayout()
+        actions = WrapLayout()
 
         self._btn_keep_all = QPushButton("Keep All")
         self._btn_keep_all.setStyleSheet(
@@ -1219,7 +1211,6 @@ class ReviewView(QWidget):
         self._btn_delete_all.clicked.connect(self._delete_all)
         actions.addWidget(self._btn_delete_all)
 
-        actions.addSpacing(10)
 
         # Global duplicate resolver (O4) — works in either view scope.
         self._btn_resolve_dups = QPushButton("Resolve Exact Dups")
@@ -1229,7 +1220,6 @@ class ReviewView(QWidget):
         self._btn_resolve_dups.clicked.connect(self._resolve_exact_duplicates)
         actions.addWidget(self._btn_resolve_dups)
 
-        actions.addSpacing(10)
 
         # Best-of shortlist + export (O2) — global, work in either view.
         self._btn_best_per_event = QPushButton("Keep Best/Event")
@@ -1246,7 +1236,6 @@ class ReviewView(QWidget):
         self._btn_export_keepers.clicked.connect(self._export_keepers)
         actions.addWidget(self._btn_export_keepers)
 
-        actions.addSpacing(10)
 
         self._btn_keep_top1 = QPushButton("Keep Top 1")
         self._btn_keep_top1.setToolTip("Keep only the best photo in this cluster")
@@ -1267,7 +1256,6 @@ class ReviewView(QWidget):
         self._btn_mark_reviewed.clicked.connect(self._mark_reviewed)
         actions.addWidget(self._btn_mark_reviewed)
 
-        actions.addSpacing(15)
 
         self._btn_apply_cluster = QPushButton("Apply Cluster")
         self._btn_apply_cluster.setToolTip("Apply changes for this cluster only (move/delete files)")
@@ -1279,7 +1267,6 @@ class ReviewView(QWidget):
         self._btn_apply_cluster.clicked.connect(self._apply_cluster)
         actions.addWidget(self._btn_apply_cluster)
 
-        actions.addStretch()
         layout.addLayout(actions)
 
         # Per-cluster-only actions — disabled in the whole-batch view, where
@@ -2245,10 +2232,7 @@ class ReviewView(QWidget):
                 f"font-size: 12px; font-weight: bold; color: {COLOR_SELECTED};")
         else:
             self._selection_count_label.setText(
-                "Select several: Ctrl+click (or Shift+click a range), then "
-                "Keep / Archive / Delete them together.   "
-                "Keyboard: arrows move · K/A/D decide · Ctrl+↑/↓ change group "
-                "· ? for all shortcuts")
+                "Ctrl+click selects several photos to decide together. Press ? for all shortcuts.")
             self._selection_count_label.setStyleSheet(
                 "font-size: 12px; color: #888;")
 

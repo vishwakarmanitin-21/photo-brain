@@ -2,9 +2,12 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QSpinBox, QPushButton,
     QDoubleSpinBox, QCheckBox, QDialogButtonBox, QFormLayout, QGroupBox,
-    QMessageBox, QComboBox, QWidget,
+    QMessageBox, QComboBox, QWidget, QProgressDialog,
 )
 from PySide6.QtCore import Qt
+
+from app.ui import theme
+from app.workers.task_worker import TaskWorker
 
 
 # UX-14: plain-language grouping presets mapped to the raw pHash threshold.
@@ -22,6 +25,44 @@ def _format_bytes(n: float) -> str:
             return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
         n /= 1024
     return f"{n:.1f} GB"
+
+
+class _Progress(QProgressDialog):
+    """Can't be dismissed: the files are moving whether or not it is shown."""
+
+    def reject(self):
+        pass
+
+    def closeEvent(self, event):
+        event.ignore()
+
+
+def run_with_progress(parent, text: str, task):
+    """Run `task(report)` in the background behind a progress window and return its
+    result; an exception it ended with is raised here. The app stays responsive."""
+    dialog = _Progress(text, "", 0, 0, parent)
+    dialog.setCancelButton(None)
+    dialog.setWindowTitle("PhotoBrain")
+    dialog.setWindowModality(Qt.WindowModal)
+    dialog.setMinimumWidth(420)
+    dialog.setMinimumDuration(0)
+    dialog.setAutoClose(False)
+    dialog.setAutoReset(False)
+    worker = TaskWorker(task)
+
+    def show_progress(done: int, total: int):
+        dialog.setMaximum(total)
+        dialog.setValue(done)
+        dialog.setLabelText(f"{text}\n{done:,} of {total:,}")
+
+    worker.progress_updated.connect(show_progress)
+    worker.finished.connect(lambda: dialog.done(0))
+    worker.start()
+    dialog.exec()
+    worker.wait()
+    if worker.error is not None:
+        raise worker.error
+    return worker.result
 
 
 class SettingsDialog(QDialog):
@@ -229,69 +270,34 @@ class ApplyConfirmDialog(QDialog):
         keep_bytes: int = 0, archive_bytes: int = 0, delete_bytes: int = 0,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Apply Changes")
-        self.setMinimumWidth(400)
+        self.setWindowTitle("Sort Photos")
+        self.setMinimumWidth(460)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(8)
 
-        title = QLabel("Confirm file operations")
-        title.setStyleSheet("font-size: 16px; font-weight: bold;")
-        layout.addWidget(title)
+        def line(text: str, size: int = theme.BODY_PT, bold: bool = False, soft: bool = False):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            theme.style_text(label, size, bold, soft)
+            layout.addWidget(label)
 
-        layout.addSpacing(10)
+        def photos(count: int, size: int) -> str:
+            total = f" ({_format_bytes(size)})" if size else ""
+            return f"{count:,} photo{'' if count == 1 else 's'}{total}"
 
-        def _sz(n):
-            return f" ({_format_bytes(n)})" if n else ""
-
+        line("Sort your photos now?", theme.TITLE_PT - 4, bold=True)
+        layout.addSpacing(4)
         if keep > 0:
-            keep_label = QLabel(
-                f"  {keep} files{_sz(keep_bytes)} will be moved to 03_KEEP")
-            keep_label.setStyleSheet("font-size: 13px; color: #4CAF50;")
-            layout.addWidget(keep_label)
-
+            line(f"Keep: {photos(keep, keep_bytes)}, moved to the folder 03_KEEP")
         if archive > 0:
-            archive_label = QLabel(
-                f"  {archive} files{_sz(archive_bytes)} will be archived "
-                "(safe, reversible)")
-            archive_label.setStyleSheet("font-size: 13px; color: #FF9800;")
-            layout.addWidget(archive_label)
-
+            line(f"Set aside: {photos(archive, archive_bytes)}, moved to a separate folder")
         if delete > 0:
-            delete_label = QLabel(
-                f"  {delete} files{_sz(delete_bytes)} will be sent to the "
-                "Recycle Bin (not undoable in PhotoBrain)"
-            )
-            delete_label.setStyleSheet("font-size: 13px; color: #F44336; font-weight: bold;")
-            layout.addWidget(delete_label)
-
+            line(f"Recycle Bin: {photos(delete, delete_bytes)}", bold=True)
         if review > 0:
-            review_label = QLabel(f"  {review} files are still undecided (will be skipped)")
-            review_label.setStyleSheet("font-size: 13px; color: #9E9E9E;")
-            layout.addWidget(review_label)
-
-        # Space-savings summary — honest about PhotoBrain's model: archived
-        # files are moved (still on disk), only deletes free space.
-        if delete_bytes or archive_bytes:
-            if delete_bytes:
-                savings = (
-                    f"Frees ~{_format_bytes(delete_bytes)} once you empty the "
-                    f"Recycle Bin.")
-                if archive_bytes:
-                    savings += (
-                        f" Another {_format_bytes(archive_bytes)} is set aside "
-                        "in archive folders (still on disk until you remove them).")
-            else:
-                savings = (
-                    f"{_format_bytes(archive_bytes)} of photos set aside in "
-                    "archive folders (moved, not deleted — still on disk).")
-            savings_label = QLabel(savings)
-            savings_label.setWordWrap(True)
-            savings_label.setStyleSheet(
-                "font-size: 12px; color: #1565C0; padding: 6px; "
-                "background-color: #E3F2FD; border-radius: 4px;")
-            layout.addWidget(savings_label)
-
-        layout.addSpacing(10)
+            line(f"Not decided: {photos(review, 0)}, left where they are")
+        layout.addSpacing(6)
 
         if last_copy_delete_count > 0:
             noun = "file" if last_copy_delete_count == 1 else "files"
@@ -310,32 +316,19 @@ class ApplyConfirmDialog(QDialog):
             layout.addSpacing(6)
 
         if delete > 0:
-            warning = QLabel(
-                "Warning: Deleted files will be sent to the Recycle Bin. "
-                "Archived files are safely moved and can be undone from the app."
-            )
-            warning.setStyleSheet(
-                "font-size: 12px; color: #F44336; padding: 8px; "
-                "background-color: #FFEBEE; border-radius: 4px;"
-            )
+            freed = f"Frees ~{_format_bytes(delete_bytes)} once you empty the Recycle Bin. " if delete_bytes else ""
+            line(f"{freed}Photos in the Recycle Bin can only be brought back from Windows. "
+                 "Everything else you can put back from PhotoBrain.", soft=True)
         else:
-            warning = QLabel(
-                "Files will be MOVED, not deleted. "
-                "You can undo this operation."
-            )
-            warning.setStyleSheet(
-                "font-size: 12px; color: #FF9800; padding: 8px; "
-                "background-color: #FFF3E0; border-radius: 4px;"
-            )
-        warning.setWordWrap(True)
-        layout.addWidget(warning)
-
+            line("Nothing is deleted, and you can put every photo back afterwards.", soft=True)
         layout.addSpacing(10)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         ok_btn = buttons.button(QDialogButtonBox.Ok)
-        ok_btn.setText("Apply")
+        ok_btn.setText("Sort my photos")
         cancel_btn = buttons.button(QDialogButtonBox.Cancel)
+        theme.style_primary(ok_btn)
+        theme.style_secondary(cancel_btn)
         # UX-10: when deletes are involved, don't let a stray Enter confirm the
         # dialog straight into the Recycle Bin — make Cancel the default so the
         # user must deliberately click Apply.

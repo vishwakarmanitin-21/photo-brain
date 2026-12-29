@@ -1,0 +1,138 @@
+"""The app decides on every photo; the user only checks the result."""
+import time
+import unittest
+from datetime import datetime, timedelta
+
+from app.core.auto_shortlist import Amount, apply_suggestions, find_fault, suggest
+from app.core.models import Photo, Verdict
+
+START = datetime(2026, 11, 30, 10, 0, 0)
+LOOK_A, LOOK_A2, LOOK_B = "ff00ff00ff00ff00", "ff00ff00ff00ffff", "00ff00ff00ff00ff"   # 8 apart; 64 apart
+
+
+def _photo(pid, at=0.0, score=0.7, look=LOOK_A, **kw) -> Photo:
+    fields = dict(sharpness=150.0, brightness=128.0, cluster_id=f"c-{pid}", event_id="e", sha256=pid)
+    fields.update(kw)
+    taken = (START + timedelta(seconds=at)).isoformat() if at is not None else None
+    return Photo(id=pid, filepath=f"C:/x/{pid}.jpg", filename=f"{pid}.jpg", file_size=1,
+                 phash=look, quality_score=score, exif_datetime=taken, **fields)
+
+
+def _kept(photos, amount=Amount.BALANCED):
+    return {pid for pid, s in suggest(photos, amount).items() if s.verdict == Verdict.KEEP}
+
+
+class MomentTests(unittest.TestCase):
+    def test_keeps_the_best_shot_of_a_moment(self):
+        photos = [_photo("a", 0, 0.60), _photo("b", 20, 0.75, LOOK_A2), _photo("c", 40, 0.65)]
+        result = suggest(photos)
+        self.assertEqual({"b"}, _kept(photos))
+        self.assertEqual("b", result["a"].better_photo_id)
+        self.assertEqual("Better shot kept", result["a"].reason)
+
+    def test_different_looking_shots_are_both_kept(self):
+        self.assertEqual({"cake", "mum"}, _kept([_photo("cake", 0), _photo("mum", 5, look=LOOK_B)]))
+
+    def test_same_look_much_later_is_a_new_moment(self):
+        self.assertEqual({"a", "b"}, _kept([_photo("a", 0), _photo("b", 600)]))
+
+    def test_steady_shooting_does_not_chain_into_one_moment(self):
+        # One look-alike every 30 s for 20 minutes is many moments, not one.
+        photos = [_photo(f"p{i:02}", i * 30, 0.7 - i * 0.001) for i in range(40)]
+        self.assertGreaterEqual(len(_kept(photos)), 10)
+
+    def test_undated_photos_only_group_by_near_identical(self):
+        photos = [_photo("a", None, 0.7, cluster_id="g"), _photo("b", None, 0.6, cluster_id="g"),
+                  _photo("c", None, 0.6)]
+        self.assertEqual({"a", "c"}, _kept(photos))
+
+    def test_exact_copy_says_so(self):
+        photos = [_photo("a", 0, sha256="same", cluster_id="g"), _photo("b", 0, sha256="same", cluster_id="g")]
+        self.assertEqual("Exact copy", suggest(photos)["b"].reason)
+
+
+class FaultTests(unittest.TestCase):
+    def test_faults_in_plain_words(self):
+        face = dict(face_count=1, face_sharpness=90.0, eyes_open_score=0.8)
+        self.assertIsNone(find_fault(_photo("ok", **face)))
+        self.assertEqual("Faces blurred", find_fault(_photo("soft", **{**face, "face_sharpness": 8.0})))
+        self.assertEqual("Eyes closed", find_fault(_photo("blink", **{**face, "eyes_open_score": 0.1})))
+        self.assertIsNone(find_fault(_photo("crowd", **{**face, "face_count": 12, "eyes_open_score": 0.1})))
+        self.assertEqual("Blurry", find_fault(_photo("blur", score=0.1)))
+        self.assertEqual("Too dark", find_fault(_photo("dark", score=0.1, brightness=15.0)))
+        self.assertEqual("Too bright", find_fault(_photo("white", score=0.1, brightness=250.0)))
+
+    def test_face_not_measured_is_not_a_fault(self):
+        self.assertIsNone(find_fault(_photo("old", face_count=1, face_sharpness=0.0, eyes_open_score=0.0)))
+
+    def test_faultless_shot_wins_even_with_a_lower_score(self):
+        blink = _photo("blink", 0, 0.80, face_count=1, eyes_open_score=0.1, face_sharpness=90.0)
+        fine = _photo("fine", 10, 0.60, face_count=1, eyes_open_score=0.9, face_sharpness=90.0)
+        self.assertEqual({"fine"}, _kept([blink, fine]))
+
+    def test_only_shot_of_a_moment_is_shown_to_the_user(self):
+        blink = [_photo("blink", face_count=1, eyes_open_score=0.1, face_sharpness=90.0)]
+        balanced, more = suggest(blink)["blink"], suggest(blink, Amount.MORE)["blink"]
+        self.assertEqual((Verdict.ARCHIVE, True), (balanced.verdict, balanced.check))
+        self.assertEqual((Verdict.KEEP, True), (more.verdict, more.check))
+
+    def test_unreadable_file_is_never_moved(self):
+        result = suggest([_photo("dead", score=0.0, sharpness=0.0, brightness=0.0)])["dead"]
+        self.assertEqual((Verdict.REVIEW, True), (result.verdict, result.check))
+
+
+class AmountTests(unittest.TestCase):
+    def setUp(self):
+        self.photos = [
+            _photo(f"p{i:03}", i * 25, 0.5 + (i * 37 % 40) / 100, (LOOK_A, LOOK_A2, LOOK_B)[i % 3])
+            for i in range(120)
+        ]
+
+    def test_each_level_keeps_fewer(self):
+        more, balanced, best = (len(_kept(self.photos, a)) for a in (Amount.MORE, Amount.BALANCED, Amount.BEST))
+        self.assertGreater(more, balanced)
+        self.assertGreater(balanced, best)
+        self.assertGreater(best, 0)
+
+    def test_every_photo_gets_a_reason_and_none_is_deleted(self):
+        for amount in Amount:
+            result = suggest(self.photos, amount)
+            self.assertEqual({p.id for p in self.photos}, set(result))
+            self.assertTrue(all(s.reason for s in result.values()))
+            self.assertNotIn(Verdict.DELETE, {s.verdict for s in result.values()})
+
+    def test_every_event_keeps_something_at_the_strictest_level(self):
+        photos = [_photo("solo", 0, 0.4, event_id="trip")] + [_photo(f"w{i}", 9000 + i * 500, 0.9) for i in range(9)]
+        self.assertIn("solo", _kept(photos, Amount.BEST))
+
+    def test_result_does_not_depend_on_input_order(self):
+        for amount in Amount:
+            self.assertEqual(suggest(self.photos, amount), suggest(self.photos[::-1], amount))
+
+
+class UserDecisionTests(unittest.TestCase):
+    def test_user_decisions_stand_and_change_nothing_else(self):
+        # Keeping a second shot of a moment must not drop the first one.
+        extra = _photo("extra", 0, 0.4, user_override=True, verdict=Verdict.KEEP)
+        dropped = _photo("dropped", 900, 0.9, user_override=True, verdict=Verdict.ARCHIVE)
+        photos = [extra, dropped, _photo("best", 10, 0.9)]
+        apply_suggestions(photos, suggest(photos))
+        self.assertEqual([Verdict.KEEP, Verdict.ARCHIVE, Verdict.KEEP], [p.verdict for p in photos])
+
+    def test_near_tie_between_different_views_is_flagged(self):
+        result = suggest([_photo("a", 0, 0.700), _photo("b", 20, 0.695, LOOK_A2), _photo("c", 30, 0.5)])
+        self.assertTrue(result["b"].check)
+        self.assertFalse(result["c"].check)
+
+
+class SpeedTests(unittest.TestCase):
+    def test_ten_thousand_photos_in_about_a_second(self):
+        looks = (LOOK_A, LOOK_A2, LOOK_B)
+        photos = [_photo(f"p{i}", i * 4, (i * 7919 % 1000) / 1000 + 0.4, looks[i % 3]) for i in range(10_000)]
+        start = time.perf_counter()
+        suggest(photos)
+        self.assertLess(time.perf_counter() - start, 3.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -16,6 +16,7 @@ from app.core.clustering import build_clusters, group_by_sha256
 from app.core import faces
 from app.core.faces import detect_faces, analyze_expressions, analyze_photo
 from app.core.events import extract_exif_datetime, build_events
+from app.util.memory import total_memory_gb
 from app.util.paths import SUPPORTED_EXTENSIONS, SKIP_DIRS
 
 log = logging.getLogger("photobrain.scanner")
@@ -24,8 +25,13 @@ ProgressCallback = Callable[[int, int, str], None]  # current, total, filename
 
 
 def face_worker_count() -> int:
-    """Threads for the face phase — one below the core count, 2–8."""
-    return max(2, min(8, (os.cpu_count() or 4) - 1))
+    """Photos to analyze at once: one below the core count, 2 to 16.
+
+    More than 16 gained nothing on a 24-core PC (2026-12-29). Each one holds a
+    decoded photo or two (about 0.25 GB at 33 megapixels), so a PC gets one per
+    2 GB of memory.
+    """
+    return max(2, min(16, (os.cpu_count() or 4) - 1, int(total_memory_gb() / 2)))
 
 
 def collect_files(root_folder: str) -> list[str]:

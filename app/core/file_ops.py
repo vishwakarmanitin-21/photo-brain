@@ -4,6 +4,7 @@ import csv
 import json
 import logging
 from datetime import datetime, timezone
+from typing import Callable, Optional
 
 from send2trash import send2trash
 
@@ -66,7 +67,10 @@ class FileOperator:
         self.processed_cluster_ids: set[str] = set()
         self.failed_cluster_ids: set[str] = set()
 
-    def apply_verdicts(self, photos: list[Photo]) -> tuple[int, int]:
+    def apply_verdicts(
+        self, photos: list[Photo],
+        progress: Optional[Callable[[int, int], None]] = None,
+    ) -> tuple[int, int]:
         """Move/delete photos based on verdicts.
 
         - KEEP: moved to 03_KEEP folder
@@ -74,7 +78,7 @@ class FileOperator:
         - DELETE: sent to system Recycle Bin (not reversible from app)
         - REVIEW: skipped
 
-        Returns (processed_count, error_count).
+        `progress(done, total)` is called as it goes. Returns (processed_count, error_count).
         """
         entries: list[ApplyLogEntry] = []
         self.processed_cluster_ids.clear()
@@ -83,7 +87,9 @@ class FileOperator:
         errors = 0
         now = datetime.now(timezone.utc).isoformat()
 
-        for photo in photos:
+        for number, photo in enumerate(photos):
+            if progress:
+                progress(number, len(photos))
             if photo.verdict == Verdict.REVIEW:
                 continue  # Skip undecided
 
@@ -270,7 +276,9 @@ class FileOperator:
 
         self.store.update_session_apply_log(self.session_id, json_path)
 
-    def undo_last_apply(self) -> tuple[int, int]:
+    def undo_last_apply(
+        self, progress: Optional[Callable[[int, int], None]] = None,
+    ) -> tuple[int, int]:
         """Undo the last apply by moving files back. Returns (restored, skipped)."""
         entries = self.store.get_apply_log(self.session_id)
         if not entries:
@@ -281,7 +289,9 @@ class FileOperator:
         resolved_entry_ids: list[int] = []
 
         # Reverse order for undo
-        for entry in reversed(entries):
+        for number, entry in enumerate(reversed(entries)):
+            if progress:
+                progress(number, len(entries))
             try:
                 # Cannot undo permanent deletes (sent to Recycle Bin)
                 if entry.verdict == "DELETE":

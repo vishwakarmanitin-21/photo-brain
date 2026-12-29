@@ -3,7 +3,7 @@ import logging
 
 from PySide6.QtCore import QThread, Signal
 
-from app.core.pipeline import AnalysisOptions, PipelineHooks, analyze
+from app.core.pipeline import PHASE_FIND, AnalysisOptions, PipelineHooks, analyze
 from app.core.scanner import collect_files
 from app.core.session_store import SessionStore
 from app.core.models import SessionStatus
@@ -80,7 +80,7 @@ class ScanWorker(QThread):
 
     def _run_pipeline(self):
         # Phase 1: Collect files
-        self.phase_changed.emit("Collecting files...")
+        self.phase_changed.emit(PHASE_FIND)
         files = collect_files(self.source_folder)
         if self._cancelled:
             return False

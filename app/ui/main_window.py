@@ -1,4 +1,4 @@
-"""Main window with stacked navigation: Setup -> Scan -> Review."""
+"""Main window with stacked navigation: Setup -> Scan -> Final check (-> Detailed review)."""
 import os
 import uuid
 import logging
@@ -7,16 +7,20 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QStackedWidget, QVBoxLayout, QMessageBox, QDialog,
     QApplication,
 )
-from PySide6.QtCore import QTimer, Slot
+from PySide6.QtCore import QTimer, QUrl, Slot
+from PySide6.QtGui import QDesktopServices
 
 from app.util.app_settings import AppSettings
 
 from app.ui.setup_view import SetupView
 from app.ui.scan_view import ScanView
 from app.ui.review_view import ReviewView
+from app.ui.final_check_view import FinalCheckView
 from app.ui.dialogs import (
     SettingsDialog, ApplyConfirmDialog, UndoResultDialog, _format_bytes,
+    run_with_progress,
 )
+from app.core.auto_shortlist import Amount
 from app.core.session_store import SessionStore
 from app.core.models import SessionStatus, Verdict
 from app.core.thumbnails import (
@@ -27,7 +31,7 @@ from app.workers.scan_worker import ScanWorker
 from app.workers.thumb_worker import ThumbWorker
 from app.workers.preview_worker import PreviewWorker
 from app.util.paths import (
-    get_db_path, get_thumb_dir, get_preview_dir, get_log_dir, extended_path,
+    KEEP_FOLDER, get_db_path, get_thumb_dir, get_preview_dir, get_log_dir, extended_path,
 )
 from app.util.logging_util import setup_logging
 
@@ -57,6 +61,7 @@ def _changed(items, state_of, snapshot):
 VIEW_SETUP = 0
 VIEW_SCAN = 1
 VIEW_REVIEW = 2
+VIEW_CHECK = 3
 
 
 def _friendly_error(exc: Exception) -> str:
@@ -142,6 +147,9 @@ class MainWindow(QMainWindow):
         self.setup_view = SetupView()
         self.scan_view = ScanView()
         self.review_view = ReviewView()
+        self.final_check_view = FinalCheckView()
+        # The screen whose decisions count right now (saved, applied, undone).
+        self._decision_view = self.review_view
 
         # Apply saved review preferences (UX-13).
         self.review_view.set_hide_singletons(self._settings.hide_singletons(True))
@@ -150,6 +158,7 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.setup_view)   # 0
         self.stack.addWidget(self.scan_view)    # 1
         self.stack.addWidget(self.review_view)  # 2
+        self.stack.addWidget(self.final_check_view)  # 3
 
         layout.addWidget(self.stack)
 
@@ -163,10 +172,17 @@ class MainWindow(QMainWindow):
         self.review_view.delete_now_requested.connect(self._on_delete_now)
         self.review_view.apply_cluster_requested.connect(self._on_apply_cluster)
         self.review_view.undo_requested.connect(self._on_undo)
-        self.review_view.back_requested.connect(self._go_home)
+        self.review_view.back_requested.connect(self._back_to_final_check)
         self.review_view.open_log_requested.connect(self._open_log_folder)
         self.review_view.review_state_changed.connect(self._schedule_review_save)
         self.review_view.previews_requested.connect(self._start_preview_worker)
+        self.final_check_view.apply_requested.connect(self._on_apply)
+        self.final_check_view.undo_requested.connect(self._on_undo)
+        self.final_check_view.home_requested.connect(self._go_home)
+        self.final_check_view.details_requested.connect(self._open_detailed_review)
+        self.final_check_view.open_kept_requested.connect(self._open_kept_folder)
+        self.final_check_view.review_state_changed.connect(self._schedule_review_save)
+        self.final_check_view.amount_changed.connect(self._settings.save_amount)
 
     # ── Navigation ───────────────────────────────────────
 
@@ -174,7 +190,32 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(index)
 
     def _go_home(self):
+        self._save_decisions_now()
         self._navigate(VIEW_SETUP)
+        self.setup_view.refresh_session()
+
+    def _save_decisions_now(self):
+        """Write waiting decisions before another screen reads them back."""
+        if self._review_save_timer.isActive():
+            self._review_save_timer.stop()
+            self._persist_review_state()
+
+    @Slot()
+    def _open_detailed_review(self):
+        self._save_decisions_now()
+        self._show_safely(self._load_review)
+
+    @Slot()
+    def _back_to_final_check(self):
+        self._save_decisions_now()
+        self._show_safely(self._load_final_check)
+
+    def _show_safely(self, load):
+        try:
+            load()
+        except Exception as e:
+            log.exception("Failed to load the photos")
+            QMessageBox.critical(self, "Couldn't Open Your Photos", _friendly_error(e))
 
     # ── Scan ─────────────────────────────────────────────
 
@@ -235,9 +276,7 @@ class MainWindow(QMainWindow):
         self.thumb_cache = ThumbnailCache(get_thumb_dir(folder))
         self.preview_cache = PreviewCache(get_preview_dir(folder))
 
-        # Switch to scan view and start. Phase count drives the weighted
-        # progress bar: 8 phases normally, 7 when face detection is off.
-        self.scan_view.reset(total_phases=8 if self._face_detection_enabled else 7)
+        self.scan_view.reset(with_faces=self._face_detection_enabled)
         self._navigate(VIEW_SCAN)
         self.scan_view.start_timer()
 
@@ -281,16 +320,13 @@ class MainWindow(QMainWindow):
     def _on_scan_finished(self):
         self.scan_view.stop_timer()
         self.scan_view.show_completed()
-        log.info("Scan finished — showing summary")
+        log.info("Scan finished — showing the final check")
+        self.final_check_view.reset()
+        self._show_safely(self._load_final_check)
 
     @Slot()
     def _on_continue_to_review(self):
-        log.info("User continuing to review")
-        try:
-            self._load_review()
-        except Exception as e:
-            log.exception("Failed to load review")
-            QMessageBox.critical(self, "Error Loading Review", _friendly_error(e))
+        self._show_safely(self._load_final_check)
 
     @Slot(str)
     def _on_scan_error(self, msg: str):
@@ -323,15 +359,60 @@ class MainWindow(QMainWindow):
         self._event_gap_hours = session.event_gap_hours
         self._face_detection_enabled = session.face_detection_enabled
 
-        if session.status in (SessionStatus.SCANNED, SessionStatus.REVIEWING):
-            self._load_review()
+        if session.status in (SessionStatus.SCANNED, SessionStatus.REVIEWING, SessionStatus.APPLIED):
+            self.final_check_view.reset()
+            self._show_safely(self._load_final_check)
         else:
             QMessageBox.information(
                 self, "Session Incomplete",
                 "The previous session did not complete scanning. Please start a new scan.",
             )
 
-    # ── Review ───────────────────────────────────────────
+    # ── Final check ──────────────────────────────────────
+
+    def _load_final_check(self):
+        """Show the app's decision for every photo, ready for the user's last look."""
+        if not self.store:
+            return
+        self.store.update_session_status(self.session_id, SessionStatus.REVIEWING)
+        clusters = self.store.get_clusters_by_session(self.session_id)
+        photos = self.store.get_photos_by_session(self.session_id)
+        self._prune_caches(photos)
+        self._remember_saved(photos, clusters)
+        try:
+            amount = Amount(self._settings.amount(Amount.BALANCED.value))
+        except ValueError:
+            amount = Amount.BALANCED
+        self._decision_view = self.final_check_view
+        self.final_check_view.load(
+            photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)))
+        self._schedule_review_save()    # the suggestions, so the detailed review shows them too
+        self._load_thumbnails(photos, self.final_check_view.shown_photos())
+        self._navigate(VIEW_CHECK)
+
+    def _remember_saved(self, photos, clusters):
+        """What the database holds right now — saves then write only the
+        differences (PERF-11)."""
+        self._persisted_photos = {p.id: _photo_review_state(p) for p in photos}
+        self._persisted_clusters = {c.id: _cluster_review_state(c) for c in clusters}
+
+    def _load_thumbnails(self, photos, on_screen):
+        """Thumbnails in the background — the photos on screen first (PERF-08)."""
+        shown = {p.id: place for place, p in enumerate(on_screen)}
+        self._start_thumb_worker(sorted(photos, key=lambda p: shown.get(p.id, len(shown))))
+
+    def _reload_decisions(self):
+        """Refresh the screen in use after files were moved or put back."""
+        if self._decision_view is self.final_check_view:
+            self._load_final_check()
+        else:
+            self._load_review(preserve_place=True)
+
+    @Slot()
+    def _open_kept_folder(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.join(self.source_folder, KEEP_FOLDER)))
+
+    # ── Detailed review ──────────────────────────────────
 
     def _load_review(self, preserve_place: bool = False):
         if not self.store:
@@ -363,15 +444,9 @@ class MainWindow(QMainWindow):
         self.review_view.load_data(clusters, cluster_photos, has_undo, events=events)
         if prev_state:
             self.review_view.apply_view_state(prev_state)
-        # What the database holds right now — saves then write only the
-        # differences (PERF-11).
-        self._persisted_photos = {p.id: _photo_review_state(p) for p in all_photos}
-        self._persisted_clusters = {c.id: _cluster_review_state(c) for c in clusters}
-
-        # Thumbnails in the background — the photos on screen first (PERF-08).
-        shown = {p.id for p in self.review_view.shown_photos()}
-        ordered = sorted(all_photos, key=lambda p: p.id not in shown)  # stable
-        self._start_thumb_worker(ordered)
+        self._decision_view = self.review_view
+        self._remember_saved(all_photos, clusters)
+        self._load_thumbnails(all_photos, self.review_view.shown_photos())
 
         self._navigate(VIEW_REVIEW)
 
@@ -398,6 +473,7 @@ class MainWindow(QMainWindow):
             self.thumb_worker.wait(2000)
         self.thumb_worker = ThumbWorker(photos, self.thumb_cache)
         self.thumb_worker.thumb_ready.connect(self.review_view.on_thumb_ready)
+        self.thumb_worker.thumb_ready.connect(self.final_check_view.on_thumb_ready)
         self.thumb_worker.progress_updated.connect(self.review_view.set_thumb_progress)
         self.thumb_worker.start()
 
@@ -429,13 +505,14 @@ class MainWindow(QMainWindow):
         """Flush verdicts and cluster review markers to SQLite."""
         if not self.store or not self.session_id:
             return
-        photos = _changed(self.review_view.get_all_photos(), _photo_review_state,
+        view = getattr(self, "_decision_view", None) or self.review_view
+        photos = _changed(view.get_all_photos(), _photo_review_state,
                           getattr(self, "_persisted_photos", None))
         if photos:
             self.store.update_photos_batch(photos)
             if getattr(self, "_persisted_photos", None) is not None:
                 self._persisted_photos.update({p.id: _photo_review_state(p) for p in photos})
-        clusters = _changed(self.review_view.get_all_clusters(), _cluster_review_state,
+        clusters = _changed(view.get_all_clusters(), _cluster_review_state,
                             getattr(self, "_persisted_clusters", None))
         if clusters:
             self.store.update_clusters_review_state(clusters)
@@ -449,8 +526,8 @@ class MainWindow(QMainWindow):
         if not self.store:
             return
 
-        # Persist all user verdict changes from the review view to SQLite
-        all_photos = self.review_view.get_all_photos()
+        # Persist all verdicts on screen to SQLite
+        all_photos = self._decision_view.get_all_photos()
         if all_photos:
             self.store.update_photos_batch(all_photos)
 
@@ -492,7 +569,8 @@ class MainWindow(QMainWindow):
         # Execute apply for unapplied clusters
         try:
             operator = FileOperator(self.source_folder, self.store, self.session_id)
-            processed, errors = operator.apply_verdicts(photos)
+            processed, errors = run_with_progress(
+                self, "Sorting your photos…", lambda report: operator.apply_verdicts(photos, report))
 
             # Only clusters that actually completed file operations should be
             # hidden from future applies. REVIEW-only and failed clusters stay.
@@ -501,15 +579,16 @@ class MainWindow(QMainWindow):
 
             self.store.update_session_status(self.session_id, SessionStatus.APPLIED)
 
-            msg = f"Processed {processed} files successfully."
+            # Reload with undo available, keeping the user's place. The final
+            # check then says itself that everything is sorted.
+            self._reload_decisions()
             if errors:
-                msg += f"\n{errors} files had errors (see log)."
-            if applied_cluster_ids:
-                msg += f"\n\nSkipped {len(applied_cluster_ids)} already-applied clusters."
-            QMessageBox.information(self, "Apply Complete", msg)
-
-            # Reload review with undo available, keeping the user's place.
-            self._load_review(preserve_place=True)
+                QMessageBox.warning(
+                    self, "Some Photos Were Not Moved",
+                    f"{processed:,} photos were sorted, but {errors:,} could not be moved and are "
+                    "where they were. A file may be open in another program. Close it and sort again.")
+            elif self._decision_view is self.review_view:
+                QMessageBox.information(self, "Photos Sorted", f"{processed:,} photos were sorted.")
 
         except Exception as e:
             log.exception("Apply failed")
@@ -540,7 +619,9 @@ class MainWindow(QMainWindow):
 
         try:
             operator = FileOperator(self.source_folder, self.store, self.session_id)
-            processed, errors = operator.apply_verdicts(to_delete)
+            processed, errors = run_with_progress(
+                self, "Moving photos to the Recycle Bin…",
+                lambda report: operator.apply_verdicts(to_delete, report))
 
             # Purge records whose files are actually gone (recycled) so they
             # don't reappear as broken tiles on reload; a file that errored
@@ -658,8 +739,8 @@ class MainWindow(QMainWindow):
             return
 
         reply = QMessageBox.question(
-            self, "Undo Last Apply",
-            f"This will restore {len(apply_log)} files to their original locations.\n\nProceed?",
+            self, "Put Photos Back?",
+            f"This moves {len(apply_log):,} photos back to where they were.\n\nContinue?",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
@@ -670,7 +751,8 @@ class MainWindow(QMainWindow):
                 entry.cluster_id for entry in apply_log if entry.cluster_id
             }
             operator = FileOperator(self.source_folder, self.store, self.session_id)
-            restored, skipped = operator.undo_last_apply()
+            restored, skipped = run_with_progress(
+                self, "Putting your photos back…", operator.undo_last_apply)
             for cluster_id in touched_cluster_ids:
                 self.store.update_cluster_applied(cluster_id, False)
             self.store.update_session_status(self.session_id, SessionStatus.REVIEWING)
@@ -678,7 +760,7 @@ class MainWindow(QMainWindow):
             dialog = UndoResultDialog(restored, skipped, self)
             dialog.exec()
 
-            self._load_review(preserve_place=True)
+            self._reload_decisions()
 
         except Exception as e:
             log.exception("Undo failed")
@@ -687,8 +769,6 @@ class MainWindow(QMainWindow):
     @Slot()
     def _open_log_folder(self):
         """Open PhotoBrain's log folder in the system file manager (FEAT-05)."""
-        from PySide6.QtGui import QDesktopServices
-        from PySide6.QtCore import QUrl
         folder = self.source_folder or self.setup_view.selected_folder()
         if not folder:
             QMessageBox.information(
@@ -741,7 +821,7 @@ class MainWindow(QMainWindow):
         self._save_preferences()
         if self._review_save_timer.isActive():
             self._review_save_timer.stop()
-        if self.stack.currentIndex() == VIEW_REVIEW:
+        if self.stack.currentIndex() in (VIEW_REVIEW, VIEW_CHECK):
             try:
                 self._persist_review_state()
             except Exception:

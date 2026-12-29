@@ -50,7 +50,7 @@ class ApplyDialogSavingsTests(unittest.TestCase):
         self.addCleanup(dlg.deleteLater)
         text = self._text(dlg)
         self.assertIn("Frees ~3.0 MB", text)
-        self.assertIn("set aside", text)          # archived bytes noted
+        self.assertIn("Set aside", text)          # archived bytes noted
         self.assertIn("(3.0 MB)", text)            # per-line size
 
     def test_archive_only_is_set_aside_not_freed(self):
@@ -60,7 +60,7 @@ class ApplyDialogSavingsTests(unittest.TestCase):
         )
         self.addCleanup(dlg.deleteLater)
         text = self._text(dlg)
-        self.assertIn("set aside", text)
+        self.assertIn("Set aside", text)
         self.assertNotIn("Frees", text)           # nothing actually freed
 
     def test_no_sizes_when_zero(self):
@@ -68,7 +68,7 @@ class ApplyDialogSavingsTests(unittest.TestCase):
         self.addCleanup(dlg.deleteLater)
         text = self._text(dlg)
         self.assertNotIn("Frees", text)
-        self.assertNotIn("set aside", text)
+        self.assertNotIn("Set aside", text)
 
 
 if __name__ == "__main__":

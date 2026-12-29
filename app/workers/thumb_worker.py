@@ -1,5 +1,6 @@
 """Background worker for thumbnail generation."""
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PySide6.QtCore import QThread, Signal
@@ -10,8 +11,8 @@ from app.core.thumbnails import ThumbnailCache, cache_key
 log = logging.getLogger("photobrain.thumb_worker")
 
 # Pillow's JPEG decode and resize release the GIL, so a few threads make
-# thumbnails several times faster; more than this competes with the UI.
-THUMB_WORKERS = 3
+# thumbnails several times faster. A third of the cores leaves the UI smooth.
+THUMB_WORKERS = max(3, min(8, (os.cpu_count() or 4) // 3))
 
 
 class ThumbWorker(QThread):

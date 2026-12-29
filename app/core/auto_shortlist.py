@@ -1,0 +1,205 @@
+"""Decide for every photo whether to keep it, so the user only has a final check.
+
+Pure selection logic: no Qt, no file access. It suggests KEEP or ARCHIVE (set aside,
+reversible) with a short reason, and never DELETE. Nothing moves until the user
+applies the result, and a photo the user decided on is never changed.
+
+It leans on what the app judges well: repeats of one moment, missed focus, shut
+eyes, unusable exposure. The overall score only chooses between shots of the same
+moment, except at the strictest level.
+"""
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Iterable, Optional
+
+from app.core.hashing import hamming_distance
+from app.core.models import Photo, Verdict
+from app.core.scoring import is_low_quality
+
+
+class Amount(Enum):
+    """How much to keep. Values are stored in the user's settings."""
+    MORE = "more"
+    BALANCED = "balanced"
+    BEST = "best"
+
+
+@dataclass(frozen=True)
+class _Rules:
+    window_seconds: float       # shots this close in time can be one moment ...
+    alike: int                  # ... if their fingerprints differ by at most this (64 = any)
+    drop_faulty: bool           # set aside a shot with a fault even if it is the only one
+    drop_below: float           # set aside this share of each event, weakest first
+
+
+# Fingerprints of unrelated wedding photos differ by 32 on average and by 26 or less
+# in one pair in ten; shots within 5 seconds of each other by 18.
+_RULES = {
+    Amount.MORE: _Rules(window_seconds=10, alike=16, drop_faulty=False, drop_below=0.0),
+    Amount.BALANCED: _Rules(window_seconds=60, alike=22, drop_faulty=True, drop_below=0.0),
+    Amount.BEST: _Rules(window_seconds=120, alike=64, drop_faulty=True, drop_below=0.5),
+}
+
+# On 141 good event photos 2% had main faces this soft, and 2% eyes this shut.
+_SOFT_FACE = 20.0
+_SHUT_EYES = 0.35
+_EYES_MAX_FACES = 4     # in a bigger group somebody always blinks
+
+# A shot this close to the one it lost to was nearly a coin toss.
+_CLOSE_CALL_GAP = 0.02
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    verdict: Verdict
+    reason: str
+    check: bool = False                 # worth the user's look: the app is least sure here
+    better_photo_id: Optional[str] = None   # what was kept instead
+
+
+def find_fault(photo: Photo) -> Optional[str]:
+    """What is plainly wrong with a photo, in the user's words, or None."""
+    if is_low_quality(photo):
+        if photo.brightness < 64:
+            return "Too dark"
+        if photo.brightness > 220:
+            return "Too bright"
+        return "Blurry"
+    if photo.face_count > 0 and 0.0 < photo.face_sharpness < _SOFT_FACE:
+        return "Faces blurred"
+    if 0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES:
+        return "Eyes closed"
+    return None
+
+
+def _taken_at(photo: Photo) -> Optional[float]:
+    if not photo.exif_datetime:
+        return None
+    try:
+        taken = datetime.fromisoformat(photo.exif_datetime).replace(tzinfo=None)
+    except ValueError:
+        return None
+    return (taken - datetime(1970, 1, 1)).total_seconds()
+
+
+def _rank(photo: Photo):
+    return (-photo.quality_score, photo.filepath)
+
+
+class _Moments:
+    """The kept shot of every moment, findable by time without comparing them all."""
+
+    def __init__(self, rules: _Rules):
+        self._rules = rules
+        self._by_slot: dict[int, list[tuple[float, Photo]]] = {}
+
+    def add(self, photo: Photo, taken: float) -> None:
+        slot = int(taken // self._rules.window_seconds)
+        self._by_slot.setdefault(slot, []).append((taken, photo))
+
+    def find(self, photo: Photo, taken: float) -> Optional[Photo]:
+        """The kept shot nearest in time that shows the same moment as `photo`."""
+        slot = int(taken // self._rules.window_seconds)
+        near = [
+            (abs(taken - other_taken), other.filepath, other)
+            for s in (slot - 1, slot, slot + 1)
+            for other_taken, other in self._by_slot.get(s, ())
+            if abs(taken - other_taken) <= self._rules.window_seconds and self._alike(photo, other)
+        ]
+        return min(near, key=lambda n: n[:2])[2] if near else None
+
+    def _alike(self, a: Photo, b: Photo) -> bool:
+        if self._rules.alike >= 64:
+            return True
+        return bool(a.phash and b.phash
+                    and hamming_distance(a.phash, b.phash) <= self._rules.alike)
+
+
+def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED) -> dict[str, Suggestion]:
+    """A suggestion for every photo, by photo id.
+
+    It depends only on the photos, not on what the user decided meanwhile: keeping
+    one more shot must never make the app quietly drop another. Unreadable files
+    are left undecided so they are never moved unseen.
+    """
+    rules = _RULES[amount]
+    result: dict[str, Suggestion] = {}
+    moments = _Moments(rules)
+    group_best: dict[str, Photo] = {}       # near-identical group -> its kept shot
+    faulty: list[tuple[Photo, str]] = []
+
+    def stand_for_moment(photo: Photo) -> None:
+        if photo.cluster_id:
+            group_best.setdefault(photo.cluster_id, photo)
+        taken = _taken_at(photo)
+        if taken is not None:
+            moments.add(photo, taken)
+
+    def kept_instead(photo: Photo) -> Optional[Photo]:
+        same_group = group_best.get(photo.cluster_id) if photo.cluster_id else None
+        if same_group is not None:
+            return same_group
+        taken = _taken_at(photo)
+        return moments.find(photo, taken) if taken is not None else None
+
+    def set_aside_for(photo: Photo, better: Photo, fault: Optional[str]) -> Suggestion:
+        if photo.sha256 and photo.sha256 == better.sha256:
+            return Suggestion(Verdict.ARCHIVE, "Exact copy", better_photo_id=better.id)
+        close = (fault is None
+                 and photo.cluster_id != better.cluster_id
+                 and better.quality_score - photo.quality_score <= _CLOSE_CALL_GAP)
+        reason = fault or ("Almost as good" if close else "Better shot kept")
+        return Suggestion(Verdict.ARCHIVE, reason, close, better.id)
+
+    ranked = sorted(photos, key=_rank)
+    for photo in ranked:
+        if photo.sharpness <= 0.0 and photo.brightness <= 0.0:
+            result[photo.id] = Suggestion(Verdict.REVIEW, "Can't be read", check=True)
+            continue
+        fault = find_fault(photo)
+        if fault:
+            faulty.append((photo, fault))   # only once the good shots are placed
+            continue
+        better = kept_instead(photo)
+        if better is not None:
+            result[photo.id] = set_aside_for(photo, better, None)
+        else:
+            result[photo.id] = Suggestion(Verdict.KEEP, "Best of its moment")
+            stand_for_moment(photo)
+
+    for photo, fault in faulty:
+        better = kept_instead(photo)
+        if better is not None:
+            result[photo.id] = set_aside_for(photo, better, fault)
+        elif rules.drop_faulty or is_low_quality(photo):
+            # The only shot of its moment: set aside, but let the user see it.
+            result[photo.id] = Suggestion(Verdict.ARCHIVE, f"{fault}, only shot", check=True)
+            stand_for_moment(photo)
+        else:
+            result[photo.id] = Suggestion(Verdict.KEEP, f"{fault}, only shot", check=True)
+            stand_for_moment(photo)
+
+    if rules.drop_below > 0.0:
+        _drop_weakest(ranked, result, rules.drop_below)
+    return result
+
+
+def _drop_weakest(ranked: list[Photo], result: dict[str, Suggestion], share: float) -> None:
+    """Set aside the weakest `share` of what each event keeps, never all of it."""
+    events: dict[Optional[str], list[Photo]] = {}
+    for photo in ranked:
+        suggestion = result.get(photo.id)
+        if suggestion and suggestion.verdict == Verdict.KEEP:
+            events.setdefault(photo.event_id, []).append(photo)
+    for kept in events.values():
+        for photo in kept[len(kept) - int(len(kept) * share):]:
+            result[photo.id] = Suggestion(Verdict.ARCHIVE, "Weaker than others that day")
+
+
+def apply_suggestions(photos: Iterable[Photo], suggestions: dict[str, Suggestion]) -> None:
+    """Set each photo's verdict to what was suggested, unless the user decided."""
+    for photo in photos:
+        suggestion = suggestions.get(photo.id)
+        if suggestion is not None and not photo.user_override:
+            photo.verdict = suggestion.verdict

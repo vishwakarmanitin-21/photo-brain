@@ -10,7 +10,7 @@ from PIL import Image, ImageFilter
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from app.core.models import Verdict
-from app.core.pipeline import AnalysisOptions, PipelineHooks, analyze
+from app.core.pipeline import PHASE_CHOOSE, PHASE_FACES, AnalysisOptions, PipelineHooks, analyze
 from app.core.scanner import collect_files
 
 
@@ -38,8 +38,8 @@ class PipelineTests(unittest.TestCase):
             copies = [p for p in result.photos if p.filename.startswith("a")]
             self.assertEqual(copies[0].cluster_id, copies[1].cluster_id)
             self.assertEqual(1, sum(p.verdict == Verdict.KEEP for p in copies))
-            self.assertEqual("Generating suggestions...", phases[-1])
-            self.assertNotIn("Analyzing faces...", phases)
+            self.assertEqual(PHASE_CHOOSE, phases[-1])
+            self.assertNotIn(PHASE_FACES, phases)
 
     def test_hashed_hook_sees_photos_before_scoring(self):
         with tempfile.TemporaryDirectory() as d:
