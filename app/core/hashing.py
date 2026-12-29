@@ -30,14 +30,35 @@ def compute_sha256(filepath: str) -> Optional[str]:
         return None
 
 
+_ORIENTATION = 0x0112      # EXIF tag: how to turn the stored picture upright
+_TURN_UPRIGHT = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+def _upright_phash(img: Image.Image, gray: Image.Image, hash_size: int) -> str:
+    """The pHash of the picture as people see it, so a phone's sideways-stored original
+    matches a copy that was saved upright (RANK-07).
+
+    Shrunk first exactly as imagehash does, then turned: turning 32 x 32 pixels is free.
+    """
+    side = hash_size * 4
+    small = gray.resize((side, side), Image.Resampling.LANCZOS)
+    turn = _TURN_UPRIGHT.get(img.getexif().get(_ORIENTATION))
+    if turn is not None:
+        small = small.transpose(turn)
+    return str(imagehash.phash(small, hash_size=hash_size))
+
+
 def compute_phash(filepath: str, hash_size: int = 8) -> Optional[str]:
     try:
         # Context manager releases the OS file handle immediately; a handle
         # left open until GC can block the apply-move of this same file on
         # Windows (sharing violation).
         with Image.open(filepath) as img:
-            h = imagehash.phash(img, hash_size=hash_size)
-        return str(h)
+            return _upright_phash(img, img.convert("L"), hash_size)
     except Exception as e:
         log.warning("Cannot compute pHash for %s: %s", filepath, e)
         return None
@@ -60,9 +81,9 @@ def phash_and_gray(
     try:
         with Image.open(filepath) as img:
             img.load()  # full decode; raises on truncation
-            phash = str(imagehash.phash(img, hash_size=hash_size))
-            gray = np.asarray(img.convert("L"))
-        return phash, gray
+            gray = img.convert("L")
+            phash = _upright_phash(img, gray, hash_size)
+            return phash, np.asarray(gray)
     except Exception as e:
         log.warning("Cannot fingerprint/score %s: %s", filepath, e)
         return None, None

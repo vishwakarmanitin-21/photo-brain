@@ -5,8 +5,9 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Optional
 
+import numpy as np
+
 from app.core.models import Photo, Cluster, DupType
-from app.core.hashing import hamming_distance
 
 log = logging.getLogger("photobrain.clustering")
 
@@ -136,27 +137,27 @@ def build_clusters(
     representatives.sort(key=lambda p: (-p.quality_score, p.filepath))
 
     # Step 4: anchor-based clustering (diameter cap)
+    # Each representative is compared with every anchor so far in one numpy step, so
+    # 50,000 photos take seconds (PERF-01).
     anchors: list[Photo] = []
     anchor_members: dict[str, list[str]] = {}  # anchor id -> member rep ids
-    comparisons = 0
+    hashed: list[Photo] = []                    # the anchors that have a hash, and ...
+    hashes = np.zeros(len(representatives), dtype=np.uint64)    # ... those hashes
     for rep in representatives:
         chosen = None
         if rep.phash:
-            for anchor in anchors:
-                if not anchor.phash:
-                    continue
-                comparisons += 1
-                if (hamming_distance(rep.phash, anchor.phash) <= threshold
-                        and _within_time_gap(rep, anchor, max_time_gap_seconds)):
-                    chosen = anchor
-                    break
+            own = np.uint64(int(rep.phash, 16))
+            alike = np.bitwise_count(hashes[:len(hashed)] ^ own) <= threshold
+            chosen = next((hashed[i] for i in np.flatnonzero(alike)
+                           if _within_time_gap(rep, hashed[i], max_time_gap_seconds)), None)
         if chosen is None:
             anchors.append(rep)
             anchor_members[rep.id] = [rep.id]
+            if rep.phash:
+                hashes[len(hashed)] = own
+                hashed.append(rep)
         else:
             anchor_members[chosen.id].append(rep.id)
-
-    log.info("pHash comparisons: %d (anchor-based)", comparisons)
 
     # Step 5: build clusters from anchors (deterministic quality order)
     cluster_photos: dict[str, list[Photo]] = {}
