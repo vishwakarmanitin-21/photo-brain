@@ -19,16 +19,22 @@ from app.util.paths import (
 log = logging.getLogger("photobrain.file_ops")
 
 
-def export_photos(photos: list[Photo], dest_dir: str) -> tuple[int, int]:
+def export_photos(
+    photos: list[Photo], dest_dir: str,
+    progress: Optional[Callable[[int, int], None]] = None,
+) -> tuple[int, int]:
     """Copy each photo's file into dest_dir, leaving the originals in place.
 
     The best-of shortlist export (O2): hand a folder of just the keepers to
-    someone without moving or altering the library. Returns (copied, errors).
+    someone without moving or altering the library. `progress(done, total)` is
+    called as it goes. Returns (copied, errors).
     """
     os.makedirs(dest_dir, exist_ok=True)
     copied = 0
     errors = 0
-    for photo in photos:
+    for number, photo in enumerate(photos):
+        if progress:
+            progress(number, len(photos))
         try:
             src = os.path.normpath(photo.filepath)
             if not os.path.isfile(extended_path(src)):

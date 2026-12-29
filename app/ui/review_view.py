@@ -19,7 +19,7 @@ from PySide6.QtGui import (
 
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
 from app.core.scoring import is_low_quality
-from app.ui.dialogs import ShortcutsHelpDialog
+from app.ui.dialogs import ShortcutsHelpDialog, run_with_progress
 from app.ui.compare_dialog import CompareDialog
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.wrap_layout import WrapLayout
@@ -2552,7 +2552,9 @@ class ReviewView(QWidget):
         if not folder:
             return
         from app.core.file_ops import export_photos
-        copied, errors = export_photos(keepers, folder)
+        copied, errors = run_with_progress(
+            self, "Copying your kept photos…",
+            lambda report: export_photos(keepers, folder, report))
         msg = f"Copied {copied} keeper(s) to:\n{folder}\n\nYour originals are untouched."
         if errors:
             msg += f"\n\n{errors} photo(s) could not be copied."

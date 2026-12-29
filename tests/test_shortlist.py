@@ -46,7 +46,9 @@ class ExportTests(unittest.TestCase):
                 paths.append(fp)
             keepers = [_photo("k1", path=paths[0]), _photo("k2", path=paths[1])]
 
-            copied, errors = export_photos(keepers, dst)
+            steps = []
+            copied, errors = export_photos(keepers, dst, lambda done, total: steps.append((done, total)))
+            self.assertEqual([(i, len(keepers)) for i in range(len(keepers))], steps)
             self.assertEqual((2, 0), (copied, errors))
             # copies exist in dst
             self.assertTrue(os.path.isfile(os.path.join(dst, "k1.jpg")))
