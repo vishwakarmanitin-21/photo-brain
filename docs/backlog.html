@@ -30,6 +30,14 @@
   .bar button { padding: 8px 16px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
     border-radius: 8px; cursor: pointer; }
   .bar button[aria-pressed=true] { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .matrix { border-collapse: collapse; width: 100%; max-width: 620px; margin: 18px 0 0; font-variant-numeric: tabular-nums; }
+  .matrix th, .matrix td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--line); }
+  .matrix th:first-child { text-align: left; } .matrix thead th { padding-right: 16px; font-size: 13px; font-weight: 600; color: var(--soft); }
+  .matrix tbody tr:last-child > * { font-weight: 700; border-top: 2px solid var(--line); border-bottom: 0; }
+  .matrix td { color: var(--soft); padding-right: 16px; } .matrix td:has(button) { padding-right: 8px; } .matrix td:last-child { font-weight: 700; }
+  .matrix button { min-width: 36px; padding: 3px 8px; font: inherit; color: var(--accent); background: none; border: 0;
+    border-radius: 6px; cursor: pointer; text-align: right; }
+  .matrix button:hover { background: var(--card); } .matrix button[aria-pressed=true] { background: #1f6feb; color: #fff; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   details.item { border-bottom: 1px solid var(--line); }
   details.item > summary { cursor: pointer; padding: 11px 4px; display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; list-style: none; }
@@ -46,6 +54,8 @@
 <main>
   <h1>PhotoBrain backlog</h1>
   <p class="soft" id="counts"></p>
+  <table class="matrix" id="matrix" aria-label="Items to do, by priority and state"></table>
+  <p class="soft">Click a number to see those items.</p>
   <noscript><p><b>This page needs JavaScript.</b> Open the file in a browser to see the items.</p></noscript>
 
   <h2>Where it stands</h2>
@@ -63,13 +73,14 @@
   <h2>Next up</h2>
   <div class="box"><ol id="next"></ol></div>
 
-  <h2>All items</h2>
+  <h2 id="items">All items</h2>
   <div class="bar">
     <input type="search" id="search" placeholder="Search" aria-label="Search the items">
     <button type="button" data-view="todo">To do</button>
     <button type="button" data-view="done">Done</button>
     <button type="button" data-view="all">All</button>
   </div>
+  <p class="soft" id="picked" hidden></p>
   <p class="soft" id="legend">P0 is the most important, P3 the least. Click an item to read more.</p>
   <div id="list" aria-live="polite"></div>
 
@@ -2028,10 +2039,41 @@ function row(item) {
 }
 
 let view = "todo";
+let picked = null;      // the number clicked in the matrix: { priority, status }, each null for "any"
+
+const inCell = (item, cell) => !isDone(item) && (!cell.priority || item.priority === cell.priority)
+  && (!cell.status || item.status === cell.status);
+
+/** The items to do, by priority and state. Each number shows exactly the items it counts. */
+function buildMatrix() {
+  const states = Object.keys(STATE).filter(status => status !== "shipped");
+  const priorities = PRIORITIES.filter(p => ITEMS.some(item => inCell(item, { priority: p })));
+  const cells = [];
+  const number = (priority, status) => {
+    const count = ITEMS.filter(item => inCell(item, { priority, status })).length;
+    if (!count) return "<td>0</td>";
+    cells.push({ priority, status });
+    const label = `${count} to do: ${priority || "all priorities"}, ${status ? STATE[status] : "any state"}`;
+    return `<td><button type="button" aria-label="${label}">${count}</button></td>`;
+  };
+  const line = priority => `<tr><th scope="row">${priority || "All"}</th>${[...states, null].map(status => number(priority, status)).join("")}</tr>`;
+  byId("matrix").innerHTML = `<thead><tr><th scope="col">To do</th>${[...states.map(status => STATE[status]), "Total"]
+    .map(name => `<th scope="col">${name}</th>`).join("")}</tr></thead><tbody>${[...priorities, null].map(line).join("")}</tbody>`;
+  byId("matrix").querySelectorAll("button").forEach((button, i) => {
+    button.cell = cells[i];
+    button.addEventListener("click", () => {
+      picked = picked === button.cell ? null : button.cell;
+      view = "todo";
+      byId("search").value = "";
+      show();
+      if (picked) byId("items").scrollIntoView();
+    });
+  });
+}
 
 function show() {
   const words = byId("search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = ITEMS.filter(item => (view === "all" || isDone(item) === (view === "done"))
+  const found = ITEMS.filter(item => (!picked || inCell(item, picked)) && (view === "all" || isDone(item) === (view === "done"))
     && words.every(word => JSON.stringify(item).toLowerCase().includes(word)));
   const todo = found.filter(item => !isDone(item)), done = found.filter(isDone);
   let html = PRIORITIES.map(p => [p, todo.filter(item => item.priority === p)]).filter(([, items]) => items.length)
@@ -2042,7 +2084,13 @@ function show() {
   }
   byId("list").innerHTML = html || "<p>Nothing matches.</p>";
   for (const button of document.querySelectorAll("[data-view]")) {
-    button.setAttribute("aria-pressed", button.dataset.view === view);
+    button.setAttribute("aria-pressed", !picked && button.dataset.view === view);
+  }
+  for (const button of byId("matrix").querySelectorAll("button")) button.setAttribute("aria-pressed", button.cell === picked);
+  byId("picked").hidden = !picked;
+  if (picked) {
+    byId("picked").textContent = `Showing only: ${picked.priority || "all priorities"}, `
+      + `${picked.status ? STATE[picked.status].toLowerCase() : "any state"}. Click To do to see everything.`;
   }
 }
 
@@ -2051,6 +2099,7 @@ function openLinked() {
   const item = ITEMS.find(candidate => "#" + candidate.id === location.hash);
   if (!item) return;
   byId("search").value = "";
+  picked = null;
   if (view !== "all" && isDone(item) !== (view === "done")) view = isDone(item) ? "done" : "todo";
   show();
   byId(item.id).open = true;
@@ -2067,9 +2116,10 @@ byId("next").innerHTML = ITEMS.filter(item => item.next && !isDone(item)).sort((
   .map(item => `<li><b>${rich(nameOf(item))}.</b> ${rich(item.left || item.plainSummary)} ${link(item)}</li>`).join("");
 byId("search").addEventListener("input", show);
 for (const button of document.querySelectorAll("[data-view]")) {
-  button.addEventListener("click", () => { view = button.dataset.view; show(); });
+  button.addEventListener("click", () => { view = button.dataset.view; picked = null; show(); });
 }
 window.addEventListener("hashchange", openLinked);
+buildMatrix();
 show();
 openLinked();
 </script>
