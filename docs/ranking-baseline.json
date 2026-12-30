@@ -1,0 +1,74 @@
+{
+ "date": "2026-12-30",
+ "git_commit": "b0d680f",
+ "scorer_fingerprint": "b1b9753bb26b8e98",
+ "labels_fingerprint": "43b9b325d9d483dd",
+ "photos_graded": 151,
+ "accepted_regressions": [],
+ "headline": {
+  "final_check": 0.8529,
+  "best_pick": 0.4706,
+  "pairwise": 0.5969,
+  "junk_caught": 0.0,
+  "junk_false_alarm": 0.0147,
+  "verdict_agreement": 0.6093,
+  "shortlist": 0.2
+ },
+ "metrics": {
+  "photos_graded": 151,
+  "moments_graded": 36,
+  "series_graded": 36,
+  "label_counts": {
+   "best": 40,
+   "keep": 28,
+   "redundant": 77,
+   "junk": 6
+  },
+  "best_pick": {
+   "rate": 0.4706,
+   "hits": 16,
+   "series": 34,
+   "chance": 0.3383
+  },
+  "pairwise": {
+   "rate": 0.5969,
+   "pairs": 191
+  },
+  "junk": {
+   "caught_rate": 0.0,
+   "caught": 0,
+   "junk_total": 6,
+   "false_alarm_rate": 0.0147,
+   "wanted_flagged": 1,
+   "wanted_total": 68
+  },
+  "verdicts": {
+   "agreement_rate": 0.6093,
+   "wanted_set_aside": 8,
+   "unwanted_kept": 50
+  },
+  "shortlist": {
+   "precision": 0.2,
+   "hits": 8,
+   "k": 40
+  },
+  "final_check": {
+   "best_kept_rate": 0.8529,
+   "hits": 29,
+   "series": 34,
+   "chance": 0.5456,
+   "kept": 66,
+   "photos": 151,
+   "kept_wanted": 44,
+   "wanted_total": 68,
+   "wanted_set_aside": 24
+  },
+  "suggestions": {
+   "photos": 123,
+   "photos_changed": 7,
+   "kept_rate": 0.9431,
+   "moments": 30,
+   "moments_best_changed": 1
+  }
+ }
+}

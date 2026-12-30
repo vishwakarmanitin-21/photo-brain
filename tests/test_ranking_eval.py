@@ -8,7 +8,7 @@ from PIL import Image
 
 from app.core.models import Photo, Verdict
 from app.core.ranking_eval import (
-    LabelStore, Moment, build_moments, compute_metrics, headline, index_root,
+    LabelStore, Moment, build_moments, compute_metrics, final_check_metrics, headline, index_root,
     labelling_order, regressions, scorer_fingerprint, SCORER_FILES,
 )
 
@@ -158,8 +158,29 @@ class MetricTests(unittest.TestCase):
         worse = regressions(new, old)
         self.assertEqual(1, len(worse))
         self.assertTrue(worse[0].startswith("best_pick"))
-        self.assertEqual(set(headline(old)), {"best_pick", "pairwise", "junk_caught",
+        self.assertEqual(set(headline(old)), {"final_check", "best_pick", "pairwise", "junk_caught",
                                               "junk_false_alarm", "verdict_agreement", "shortlist"})
+
+
+class FinalCheckMetricTests(unittest.TestCase):
+    """What the user sees is graded, not only the score behind it."""
+    LABELS = {"a1": "best", "a2": "redundant", "a3": "redundant", "b1": "best", "b2": "keep", "c1": "junk", "c2": "keep"}
+    MOMENTS = {r: r[0] for r in LABELS}
+
+    def test_counts_series_with_a_starred_shot_kept(self):
+        m = final_check_metrics({"a1", "a2", "b2", "c1"}, self.LABELS, self.MOMENTS)
+        self.assertEqual((1, 2), (m["hits"], m["series"]))      # c has no starred shot
+        self.assertEqual((4, 2), (m["kept"], m["kept_wanted"]))
+        self.assertEqual((4, 2), (m["wanted_total"], m["wanted_set_aside"]))
+        self.assertAlmostEqual((2 / 3 + 1 / 2) / 2, m["chance"], places=3)    # two of three kept, one of two
+
+    def test_keeping_everything_is_no_better_than_chance(self):
+        m = final_check_metrics(set(self.LABELS), self.LABELS, self.MOMENTS)
+        self.assertEqual((1.0, 1.0), (m["best_kept_rate"], m["chance"]))
+
+    def test_it_is_gated(self):
+        old, new = {"final_check": {"best_kept_rate": 0.85}}, {"final_check": {"best_kept_rate": 0.75}}
+        self.assertEqual(1, len(regressions(new, old)))
 
 
 class FingerprintAndIndexTests(unittest.TestCase):

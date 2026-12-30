@@ -20,6 +20,7 @@ import os
 import random
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from math import comb
 from typing import Iterable, Optional
 
 from app.core.models import Photo, Verdict
@@ -51,7 +52,8 @@ SCORER_FILES = (
     "app/core/clustering.py",
     "app/core/hashing.py", "app/core/scanner.py", "app/core/pipeline.py",
     "app/core/image_io.py", "app/core/events.py", "app/core/models.py",
-    "app/core/ranking_eval.py",
+    "app/core/ranking_eval.py", "app/core/auto_shortlist.py", "app/core/family.py",
+    "app/core/clutter.py",
     "assets/models/blaze_face_short_range.tflite", "assets/models/face_landmarker.task",
 )
 
@@ -363,8 +365,38 @@ def compute_metrics(photos: dict[str, Photo], labels: dict[str, str],
     }
 
 
+def final_check_metrics(kept: set[str], labels: dict[str, str], moment_of: dict[str, str]) -> dict:
+    """Does what the final check keeps hold the shots the person wants? This is what
+    the user sees; compute_metrics grades the score of single photos behind it.
+
+    kept: rel paths the final check keeps. The other two as in compute_metrics,
+    holding only photos that were analysed.
+    """
+    by_moment: dict[str, list[str]] = {}
+    for rel in sorted(labels):
+        by_moment.setdefault(moment_of.get(rel, rel), []).append(rel)
+    series, hits, chance = 0, 0, 0.0
+    for members in by_moment.values():
+        stars = {r for r in members if labels[r] == "best"}
+        if not stars or len(stars) == len(members):
+            continue
+        series += 1
+        hits += bool(stars & kept)
+        room = len(kept.intersection(members))      # as many kept blindly would hit this often
+        chance += 1 - comb(len(members) - len(stars), room) / comb(len(members), room)
+    wanted = [r for r in labels if labels[r] in WANTED]
+    kept_here = [r for r in labels if r in kept]
+    return {
+        "best_kept_rate": _ratio(hits, series), "hits": hits, "series": series, "chance": _ratio(chance, series),
+        "kept": len(kept_here), "photos": len(labels),
+        "kept_wanted": sum(labels[r] in WANTED for r in kept_here),
+        "wanted_total": len(wanted), "wanted_set_aside": sum(r not in kept for r in wanted),
+    }
+
+
 # Headline numbers gated against the baseline: (path into metrics, higher_is_better)
 HEADLINES = {
+    "final_check": (("final_check", "best_kept_rate"), True),
     "best_pick": (("best_pick", "rate"), True),
     "pairwise": (("pairwise", "rate"), True),
     "junk_caught": (("junk", "caught_rate"), True),

@@ -29,9 +29,11 @@ from datetime import date
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from app.core.auto_shortlist import suggest  # noqa: E402
+from app.core.models import Verdict  # noqa: E402
 from app.core.pipeline import AnalysisOptions, PipelineHooks, analyze  # noqa: E402
 from app.core.ranking_eval import (  # noqa: E402
-    HEADLINES, LabelStore, compute_metrics, headline, labels_path, regressions,
+    HEADLINES, LabelStore, compute_metrics, final_check_metrics, headline, labels_path, regressions,
     suggestion_agreement,
     scorer_fingerprint,
 )
@@ -40,6 +42,7 @@ BASELINE = os.path.join(ROOT, "docs", "ranking-baseline.json")
 
 # Plain-English names for the headline numbers, in report order.
 EXPLAIN = {
+    "final_check": "FINAL CHECK - in series where you starred a shot, what the app keeps (Balanced) has one you starred",
     "best_pick": "Best pick - in series where you starred a shot, the app's top photo was one you starred",
     "pairwise": "Pairwise order - of photo pairs you rated differently, the app scored them the same way round",
     "junk_caught": "Junk caught - of photos you marked junk, the app flagged them as low quality",
@@ -131,6 +134,10 @@ def run(folder: str, quiet: bool = True):
     labels = {rel: e["label"] for rel, e in store.labels.items()}
     moment_of = {rel: e.get("moment", rel) for rel, e in store.labels.items()}
     metrics = compute_metrics(photos, labels, moment_of)
+    suggestions = suggest(photos.values())
+    metrics["final_check"] = final_check_metrics(
+        {rel for rel, p in photos.items() if suggestions[p.id].verdict == Verdict.KEEP},
+        {rel: label for rel, label in labels.items() if rel in photos}, moment_of)
     print(f"  Analysed in {time.time() - started:,.0f}s")
     return store, metrics
 
@@ -150,6 +157,10 @@ def report(metrics: dict, baseline: dict | None):
         print(f"  {_pct(now[name])}  {EXPLAIN[name]}{delta}")
     bp, j, v, s = metrics["best_pick"], metrics["junk"], metrics["verdicts"], metrics["shortlist"]
     print("\nDenominators:")
+    f = metrics["final_check"]
+    print(f"  final check: {f['hits']} of {f['series']} series (as many photos kept blindly would score "
+          f"{_pct(f['chance']).strip()}); it keeps {f['kept']} of {f['photos']}, {f['kept_wanted']} of them wanted, "
+          f"and sets aside {f['wanted_set_aside']} of {f['wanted_total']} you'd keep")
     print(f"  best pick: {bp['hits']} of {bp['series']} series (a random pick would score {_pct(bp['chance']).strip()})")
     print(f"  pairwise: {metrics['pairwise']['pairs']:,} pairs | junk caught: {j['caught']} of {j['junk_total']}"
           f" | false alarms: {j['wanted_flagged']} of {j['wanted_total']} | shortlist: {s['hits']} of {s['k']}")
