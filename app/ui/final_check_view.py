@@ -23,7 +23,7 @@ from app.core.models import Cluster, Face, Photo, Verdict
 from app.core.moments import Moment, describe, group_moments
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
-from app.ui.dialogs import ShortcutsHelpDialog, _format_bytes
+from app.ui.dialogs import ShortcutsHelpDialog, _format_bytes, ask
 from app.ui.moment_rows import MomentRows
 from app.ui.photo_grid import PhotoGrid
 from app.ui.photo_viewer import PhotoViewer
@@ -390,7 +390,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._list().setFocus()
 
     def _show_keys(self) -> None:
-        ShortcutsHelpDialog(KEYS, self).exec()
+        ask(ShortcutsHelpDialog(KEYS, self))
 
     # ── the size of everything ──
     def zoom(self) -> int:
@@ -997,12 +997,12 @@ class FinalCheckView(theme.ThemedWidget):
                              names_for=lambda photo: self._people.get(photo.id, {}),
                              on_swap=self._keep_instead, swap_text=self._keep_text,
                              shots_of=(lambda photo: self._rows.shots_beside(photo.id)) if self._tab == SHOTS else None)
-        viewer.exec()
+        ask(viewer)
         self._list().select(viewer.current_photo().id)
 
     def _compare(self, photo_ids: list[str]) -> None:
         photos = [self._by_id[i] for i in photo_ids]
         before = {p.id: (p.verdict, p.user_override) for p in photos}
-        CompareDialog(photos, self, reasons={p.id: self._reason(p) for p in photos}, names=self._people,
-                      groups=self._same_person).exec()
+        ask(CompareDialog(photos, self, reasons={p.id: self._reason(p) for p in photos}, names=self._people,
+                          groups=self._same_person))
         self._remember(before)

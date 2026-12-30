@@ -197,6 +197,7 @@ class CompareDialog(QDialog):
         # Decode every photo in the background; panels fill in as they land.
         self._relay = _Loaded()
         self._relay.done.connect(self._on_loaded)
+        self._closed = False
         decode_px = int(image_px * screen.devicePixelRatio())
         for p in photos:
             QThreadPool.globalInstance().start(_LoadTask(p, decode_px, self._relay))
@@ -258,7 +259,15 @@ class CompareDialog(QDialog):
         for panel in self._panels:
             QThreadPool.globalInstance().start(_LoadTask(panel.photo, 0, self._relay, full=True))
 
+    def done(self, result):
+        self._closed = True                 # what is still loading has nowhere to go
+        for panel in self._panels:
+            panel.view.set_message("")      # large: don't wait until Python tidies up
+        super().done(result)
+
     def _on_loaded(self, photo_id: str, full: bool, image: QImage):
+        if self._closed:
+            return
         for panel in self._panels:
             if panel.photo.id == photo_id:
                 panel.set_image(image, full=full)

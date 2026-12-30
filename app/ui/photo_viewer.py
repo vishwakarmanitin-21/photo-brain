@@ -78,6 +78,7 @@ class PhotoViewer(QDialog):
         self._pending: set[tuple[str, str]] = set()
         self._relay = _Loaded()
         self._relay.done.connect(self._on_loaded)
+        self._closed = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 6, 8, 6)
@@ -168,6 +169,8 @@ class PhotoViewer(QDialog):
         return self._natural[photo.id]
 
     def _on_loaded(self, photo_id: str, kind: str, image: QImage):
+        if self._closed:
+            return
         self._pending.discard((photo_id, kind))
         current = self.current_photo()
         if kind == "screen":
@@ -233,6 +236,9 @@ class PhotoViewer(QDialog):
 
     def done(self, result):
         self._stop_video()
+        self._closed = True                 # what is still loading has nowhere to go
+        self._screen_images.clear()         # large: don't wait until Python tidies up
+        self._view.set_message("")
         super().done(result)
 
     # ── display ──

@@ -21,6 +21,16 @@ def _format_bytes(n: float) -> str:
     return f"{n:.1f} GB"
 
 
+def ask(window: QDialog) -> int:
+    """Show a window, wait until it is closed, and free it. Closing alone only hides it:
+    it would stay in memory with every picture it has shown, until PhotoBrain is closed.
+    What was chosen can still be read in the function that asked."""
+    try:
+        return window.exec()
+    finally:
+        window.deleteLater()
+
+
 class _Progress(QProgressDialog):
     """Can't be dismissed: the files are moving whether or not it is shown."""
 
@@ -59,7 +69,7 @@ def run_with_progress(parent, text: str, task, can_stop: bool = False):
     worker.progress_updated.connect(show_progress)
     worker.finished.connect(lambda: dialog.done(0))
     worker.start()
-    dialog.exec()
+    ask(dialog)
     worker.wait()
     if worker.error is not None:
         raise worker.error

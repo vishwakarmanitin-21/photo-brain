@@ -17,6 +17,7 @@ from app.ui.scan_view import ScanView
 from app.ui.final_check_view import FinalCheckView
 from app.ui.copy_dialog import CopyDialog
 from app.ui.dialogs import (
+    ask,
     SettingsDialog, ApplyConfirmDialog, FreeSpaceDialog, UndoResultDialog, run_with_progress,
 )
 from app.ui.people_dialog import PeopleDialog
@@ -442,7 +443,7 @@ class MainWindow(QMainWindow):
             return
         dialog = PeopleDialog(people, photos, self)
         dialog.forget_requested.connect(self._forget_faces)
-        if dialog.exec() != QDialog.Accepted:
+        if ask(dialog) != QDialog.Accepted:
             return
         self._known_people.save(*people.learn(
             dialog.chosen(), dialog.names(), dialog.renamed(), dialog.strangers()))
@@ -502,7 +503,7 @@ class MainWindow(QMainWindow):
         photos = view.get_all_photos()
         dialog = CopyDialog(photos, view.suggestions(), view.only_family(), self.source_folder,
                             _arrange_named(self._settings.copy_arrange("")), self._settings.copy_target(), self)
-        if dialog.exec() != QDialog.Accepted:
+        if ask(dialog) != QDialog.Accepted:
             return
         groups, arrange, target = dialog.groups(), dialog.arrange(), dialog.target()
         self._settings.save_copying(arrange.value, target)
@@ -529,7 +530,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(QMessageBox.Warning if result.failed else QMessageBox.Information, "Photos Copied", text,
                           QMessageBox.Close, self)
         show = box.addButton("Open the folder", QMessageBox.AcceptRole)
-        box.exec()
+        ask(box)
         if box.clickedButton() is show:
             QDesktopServices.openUrl(QUrl.fromLocalFile(target))
 
@@ -550,7 +551,7 @@ class MainWindow(QMainWindow):
         dialog = FreeSpaceDialog(sum(bool(e.photo_id) for e in entries), size,
                                  lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(folder)),
                                  recycle_bin_room(self.source_folder), self)
-        if dialog.exec() != QDialog.Accepted:
+        if ask(dialog) != QDialog.Accepted:
             return
         try:
             moved, failed = run_with_progress(self, "Moving photos to the Recycle Bin…", operator.recycle_set_aside)
@@ -648,7 +649,7 @@ class MainWindow(QMainWindow):
             noun="file" if any(p.is_video for p in photos) else "photo",
             arrange=_arrange_named(self._settings.sort_arrange("")),
         )
-        if dialog.exec() != QDialog.Accepted:
+        if ask(dialog) != QDialog.Accepted:
             return
         self._settings.save_sort_arrange(dialog.arrange().value)
         places = subfolders(all_session_photos, dialog.arrange(), self.source_folder)
@@ -711,7 +712,7 @@ class MainWindow(QMainWindow):
             self.store.update_session_status(self.session_id, SessionStatus.REVIEWING)
 
             dialog = UndoResultDialog(restored, skipped, self)
-            dialog.exec()
+            ask(dialog)
 
             self._load_final_check()
 
@@ -730,7 +731,7 @@ class MainWindow(QMainWindow):
             self._event_gap_hours, self._face_detection_enabled, self, source_folder=folder,
             face_min_confidence=self._face_min_confidence,
         )
-        if dialog.exec() == QDialog.Accepted:
+        if ask(dialog) == QDialog.Accepted:
             self._event_gap_hours = dialog.event_gap_hours()
             self._face_detection_enabled = dialog.face_detection_enabled()
             self._face_min_confidence = dialog.face_min_confidence()

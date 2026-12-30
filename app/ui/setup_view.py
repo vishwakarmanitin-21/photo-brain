@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QM
 from PySide6.QtCore import Signal, Qt, QThread, QTimer
 
 from app.ui import theme
+from app.ui.dialogs import ask
 from app.util.cloud_files import download_size, size_text
 from app.version import APP_VERSION
 from app.util.paths import has_existing_session, SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
@@ -357,7 +358,7 @@ class SetupView(theme.ThemedWidget):
         stop = box.addButton("Cancel", QMessageBox.RejectRole)
         box.setDefaultButton(go if fits else stop)
         go.setEnabled(fits)
-        box.exec()
+        ask(box)
         return box.clickedButton() is go
 
     def refresh_session(self):

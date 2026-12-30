@@ -17,6 +17,7 @@ from app.core.family import FolderPeople, Person
 from app.core.known_people import same_name
 from app.core.models import Face, Photo
 from app.ui import theme
+from app.ui.dialogs import ask
 from app.ui.image_loading import load_bounded_image
 from app.ui.name_card import NameCard
 from app.ui.wrap_layout import WrapLayout
@@ -402,7 +403,7 @@ class PeopleDialog(QDialog):
         other = box.addButton(f"No, this isn't {old}", QMessageBox.AcceptRole)
         box.addButton("Cancel", QMessageBox.RejectRole)
         box.setDefaultButton(same)
-        box.exec()
+        ask(box)
         return {same: True, other: False}.get(box.clickedButton())
 
     def _not_family(self, number: int) -> None:
