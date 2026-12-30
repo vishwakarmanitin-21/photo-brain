@@ -155,7 +155,7 @@ class ScreenTests(unittest.TestCase):
 
     def test_the_question_before_sorting_says_where_they_go(self):
         def words(**counts):
-            dialog = ApplyConfirmDialog(3, 5, 0, 0, **counts)
+            dialog = ApplyConfirmDialog(3, 5, 0, **counts)
             self.addCleanup(dialog.deleteLater)
             return " ".join(label.text() for label in dialog.findChildren(type(self.view._headline)))
         self.assertIn("2 of them are screenshots, documents and graphics: those go to 06_NOT_PHOTOS", words(not_photos=2))

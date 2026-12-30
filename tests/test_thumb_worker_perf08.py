@@ -58,20 +58,5 @@ class ThumbWorkerTests(unittest.TestCase):
             self.assertEqual([], finished)
 
 
-class ThumbProgressLabelTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_label_shows_while_working_and_clears_when_done(self):
-        from app.ui.review_view import ReviewView
-        rv = ReviewView()
-        self.addCleanup(rv.deleteLater)
-        rv.set_thumb_progress(340, 3653)
-        self.assertIn("340 of 3,653", rv._thumb_status.text())
-        rv.set_thumb_progress(3653, 3653)
-        self.assertEqual("", rv._thumb_status.text())
-
-
 if __name__ == "__main__":
     unittest.main()

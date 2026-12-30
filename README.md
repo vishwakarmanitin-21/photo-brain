@@ -13,9 +13,9 @@ A local-first Windows desktop application for cleaning and organizing large batc
 - **Subject Isolation** — penalizes photos with random background bystanders (group photos are not penalized)
 - **Event Grouping** — groups photos into time-based events using EXIF date/time
 - **Shortlist and Final Check** — decides on every photo, says why, and shows you the closest decisions first
-- **Visual Review** — browse clusters of similar photos with color-coded thumbnails
-- **Keyboard-Driven** — fast review workflow with single-key shortcuts (K/A/D/R)
-- **Three Verdicts** — KEEP (organized folder), ARCHIVE (safe move), DELETE (Recycle Bin)
+- **Similar shots side by side** — the kept one in green; one click keeps another one instead
+- **Mouse or keyboard** — everything can be done with either, and any photo is found by its name
+- **Nothing is deleted by sorting** — photos move to folders and can be put back; you free the space when you are sure
 - **A number, if you like** — keep the best 200, for example, with some from every event
 - **Compare faces** — everybody's face enlarged, shot under shot, to see who blinked
 - **Copy instead of move** — copy the photos you keep to another folder, by event if you like
@@ -125,7 +125,7 @@ The button at the top right ("Everyone, balanced") opens these choices:
 - **Look at** — a button for everybody you named, with the number of photos they are in. Click one to see only that person's photos; it changes no decision, and *Accept and sort* still sorts everything. In the large view the names are in the title, and `F` shows them on the faces.
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
-Click a photo's coloured button (or press `K` / `A`) to change it. **Double-click any photo to see it large**: that decides nothing, `←`/`→` go to the next shot at the same zoom, and buttons keep it or set it aside. The `−` and `+` at the top right, `Ctrl` with the mouse wheel, or `Ctrl` with `+`, `−` and `0`, make the whole screen larger or smaller; pictures are loaded again from the photos, so they stay sharp. Among similar shots, `Space` or a number keeps that shot instead, `C` compares them large and `Ctrl+Z` takes a change back. **Accept and sort** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back.
+Click a photo's coloured button (or press `K` / `A`) to change it. **Double-click any photo to see it large**: that decides nothing, `←`/`→` go to the next shot at the same zoom, and buttons keep it or set it aside. The `−` and `+` at the top right, `Ctrl` with the mouse wheel, or `Ctrl` with `+`, `−` and `0`, make the whole screen larger or smaller; pictures are loaded again from the photos, so they stay sharp. Among similar shots, `Space` or a number keeps that shot instead, `C` compares them large and `Ctrl+Z` takes a change back. `Ctrl+F` (or **More → Find a photo by name…**) shows only the photos with a text in their file name, whichever list they are in; `Esc` shows everything again. **Accept and sort** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back.
 
 **Videos** are kept, except exact copies, smaller copies (as WhatsApp makes them), those under 2 seconds and those that are black, white or blurred throughout. PhotoBrain does not choose between two different videos. With *My family* it keeps those with somebody of your family in one of the frames it looked at; it can miss somebody seen only briefly. Double-click a video, then press `Space` to play it.
 
@@ -135,78 +135,39 @@ A photo that is the only one of its moment but has a fault is always marked *Ple
 
 *My family* needs a face-matching file that is not part of this repository: `face_recognition_sface_2021dec.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), saved in `assets/models/`. Without it the choice is hidden and everything else works.
 
-### 4. Detailed review (optional)
-
-For going through a folder group by group, open **More → Detailed review** in the final check. Similar photos are shown in a visual grid:
-
-Each thumbnail shows its decision as a coloured border **and** a corner letter badge (colour-blind safe):
-
-- **Green / `K`** = KEEP
-- **Orange / `A`** = SET ASIDE
-- **Red / `D`** = DELETE
-- **Gray / `?`** = undecided (REVIEW)
-
-**Zoom Controls:** Drag the zoom slider (120–800px), hold `Ctrl` and turn the mouse wheel over the grid, or use the `+`/`-` keys to adjust thumbnail size; `0` resets to the default. The grid reflows its column count to fit (also when you resize the window), and above the cached thumbnail size it loads high-quality images from the originals. Images are prepared for your screen's scaling (125%, 150%…), so they are drawn sharp, not stretched.
-
-**Full-size view:** press `Space` or `Enter`, or double-click a photo, to see it filling the window. Double-click (or `Space`) toggles between *fit* and *100%* — one photo pixel per screen pixel, the honest way to check focus and eyes — the mouse wheel zooms around the pointer and dragging pans. `←`/`→` step through the grid, `K`/`A`/`D`/`R` decide and `Ctrl+Z` undoes, just like in the grid; `F` shows the faces it found, `O` opens the photo in the Windows viewer and `Esc` returns to the grid on the photo you were last looking at. A photo smaller than the screen is shown at its true size, never enlarged.
-
-**Compare:** `C` shows the photos you selected (`Ctrl`+click) — or the current group — side by side, up to 8. Zoom or pan one and the others follow, so you compare the same spot on every shot. Tick **Show the faces PhotoBrain found** to see each face it looked at and what it thinks is wrong with it.
-
-**Multi-select:** `Ctrl`+click toggles individual photos, `Shift`+click selects a range, or hit **Select All Shown**. A **selection bar** under the grid then shows **"N photos selected"** with one-click **Keep Selected / Set Selected Aside / Delete Selected** (and **Clear**); the `K`/`A`/`D` keys and the on-card buttons apply to the whole selection too. It all undoes as a single step.
-
-**Hover Preview:** Hold `Alt` over a thumbnail to see the photo large beside the mouse, and let go to close it. You can also press `Alt` when the mouse is already on a photo.
-
-**Tooltips:** Hover any thumbnail to see detailed metrics: quality score, sharpness, brightness, face count, eyes open %, smile %, isolation %, expression naturalness %, and head pose frontal %.
-
-**Filters:** Filter by face distance, low-quality photos (every flagged junk shot across all groups), **expression** (smiling / eyes-open / blinking / looking-away — for sorting people photos by what makes them good), **duplicate type** (exact / near / unique), or events; hide single-photo auto-keeps; search by filename. An "N of M groups reviewed" indicator tracks progress, and **Export CSV** saves the full decision list before you apply.
-
-**Sort:** by quality (best first), date, size, or — for people photos — **most smiling / eyes-open / most natural / facing camera**.
-
-**View — Groups vs All photos (ranked):** switch from reviewing one similar/duplicate group at a time to the whole batch laid out in a single quality order. In the all-photos view the three **"…All Shown"** buttons act on the entire filtered set — so *Low Quality* + *Delete All Shown* sweeps every flagged junk photo in one pass (reversible, undoable, count-confirmed). A near-black or blown-out photo you can't even see is scored as the junk it is and is left **flagged (undecided)** — never silently kept, never moved on its own.
-
-**Duplicates:** the **Resolve Exact Dups** button keeps the best copy of every byte-identical group and archives the rest across the whole batch in one click.
-
-**Best-of shortlist (O2):** **Keep Best/Event** marks the single best photo from each event as KEEP, and **Export Keepers…** copies every KEEP photo into a folder you choose — your originals stay exactly where they are.
-
-### 5. Where photos go
+### 4. Where photos go
 
 | Decision | Destination |
 |----------|-------------|
 | KEEP | `03_KEEP/` |
 | Set aside (exact duplicate) | `04_DUPLICATES/` |
 | Set aside (weaker shot or low quality) | `05_SET_ASIDE/` |
-| DELETE | Recycle Bin (via send2trash) |
+| Not a photo | `06_NOT_PHOTOS/` |
 
-A detailed log (CSV + JSON) is written for every apply operation.
+Sorting never deletes a file. A log of every move (CSV + JSON) is kept; **Settings → Open the log folder** shows it. When you are sure, **Free up space…** moves the set-aside photos to the Recycle Bin; you are asked first.
 
-**Delete Marked Now (interim):** you don't have to finish the whole batch before reclaiming space. The red **"Delete Marked (N)"** button sends *just* the photos marked for deletion to the Recycle Bin right away — your other decisions stay pending — so a huge folder can be cleared gradually as you go. It confirms the count first (and warns if any is the only copy), and the recycled photos drop out of the review so they never come back as broken tiles.
+### 5. Undo
 
-### 6. Undo
-
-Changed your mind? Click **Put photos back** after sorting, or **Undo Last Apply** in the detailed review, to restore all moved files to their original locations. (Recycle Bin deletes cannot be undone from the app.)
+Changed your mind? Click **Put photos back** after sorting, or later under **More**, and every moved file returns to where it was. (What you moved to the Recycle Bin comes back only from there.)
 
 ## Keyboard Shortcuts
 
+In the final check; `F1` shows this list:
+
 | Key | Action |
 |-----|--------|
-| `K` | Mark selected photo(s) as KEEP |
-| `A` | Set selected photo(s) aside |
-| `D` | Mark selected photo(s) as DELETE |
-| `R` | Reset selected photo(s) to undecided |
-| `Left` / `Right` | Previous / next photo in the group |
-| `Up` / `Down` | Move up / down a row in the photo grid |
-| `J` / `PageDown` / `PageUp` | Next / previous group |
-| `Ctrl` / `Shift` + click | Select several photos at once |
-| `C` | Compare the selected photos (or the group) side by side, with linked zoom |
-| `Space` / `Enter` / double-click | View the photo full size: 100% zoom, pan, `←`/`→`, `K`/`A`/`D` |
-| `+` / `=` / `-` | Zoom in / out |
-| `0` | Reset zoom to default |
-| `Ctrl` + mouse wheel | Bigger / smaller photo tiles |
-| `Alt` + hover | Show full-size preview |
-| `Ctrl+Z` | Undo your last decision |
-| `Ctrl+Shift+Z` | Undo the last Apply (restore moved files) |
-| `Ctrl+Enter` | Apply changes |
-| `F1` / `?` | Show the shortcuts list |
+| `↓` / `↑` | Next or previous moment, or row of photos |
+| `←` / `→` | Next or previous photo |
+| `Space` | Keep this shot instead; for a single photo: keep it or set it aside |
+| `1` to `9` | Keep that shot of the moment |
+| `K` / `A` | Keep this photo too / set it aside |
+| `C` | Compare the shots of the moment large |
+| `Enter` or double-click | See the photo large |
+| `Ctrl+Z` | Undo your last change |
+| `Ctrl+F` | Find a photo by its file name |
+| `Ctrl` with `+`, `−`, `0` or the mouse wheel | Everything larger, smaller, the usual size |
+
+In the large view: `←`/`→` previous and next, `Space` or double-click for 100%, the wheel zooms, dragging moves, `K`/`A` decide, `S` keeps this shot instead, `F` shows the faces, `O` opens the photo in Windows, `Esc` closes.
 
 ## Settings
 
@@ -214,12 +175,11 @@ Accessible from the home screen:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Group in detailed review | Similar shots | How alike photos must be to appear as one group there: *Only near-identical* (8), *Similar shots* (11), or *Loose grouping* (24). The exact limit (1–30) can be set too. |
 | New event after | 4 hours | A gap this long between photos starts a new event. |
 | Look for faces | On | Judge focus, open eyes and smiles on the people in each photo. |
 | How sure before it counts | 50% | How sure the app must be before counting something as a face. Higher = fewer false faces; lower = catches fainter/distant faces. |
 
-Window size, zoom level, the hide-single-photos toggle, and these settings are all remembered between launches. The app follows your Windows light/dark theme.
+Window size, zoom level and these settings are all remembered between launches. The app follows your Windows light/dark theme.
 
 ## Quality Score Formula
 
@@ -309,7 +269,6 @@ photo-brain/
       scoring.py                # Image quality scoring (sharpness + brightness + faces + isolation)
       moments.py                # Which shots stand side by side, and how they differ
       auto_shortlist.py         # What to keep and what to set aside, and why
-      review_rules.py           # How the detailed review filters, sorts and names photos
       arrange.py                # Folders for sorted photos: together, by event, or as they were
       copy_out.py               # Copies chosen photos to another folder, originals untouched
       companions.py             # RAW files, notes and Live Photo clips that go with a photo
@@ -334,9 +293,6 @@ photo-brain/
       scan_view.py              # Scan progress screen with live stats
       final_check_view.py       # The final check: what is kept and set aside, and why
       moment_rows.py            # Similar shots side by side, for the final check
-      review_view.py            # Detailed review with filters
-      photo_card.py             # One photo in the detailed review
-      key_guards.py             # Which control gets a key press in the detailed review
       compare_dialog.py         # Shots side by side
       face_strip.py             # Everybody's face enlarged, shot under shot
       copy_dialog.py            # "Copy to a folder…"
@@ -363,7 +319,7 @@ PhotoBrain stores all session data locally in a `.photobrain` folder inside your
 your-photos/
   .photobrain/
     session.db          # SQLite database (session state, photo metadata, clusters, events)
-    thumbs/             # Cached 200x200 thumbnails
+    thumbs/             # Small pictures of your photos (320 px)
     logs/               # Apply operation logs (CSV + JSON)
   03_KEEP/              # Output: kept photos
   04_DUPLICATES/        # Output: exact copies of a kept photo

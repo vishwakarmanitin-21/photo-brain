@@ -27,10 +27,9 @@ from app.ui.copy_dialog import CopyDialog
 from app.ui.dialogs import (
     ApplyConfirmDialog, FreeSpaceDialog, SettingsDialog, ShortcutsHelpDialog, UndoResultDialog,
 )
-from app.ui.final_check_view import FinalCheckView
+from app.ui.final_check_view import KEYS, FinalCheckView
 from app.ui.people_dialog import PeopleDialog
 from app.ui.photo_viewer import PhotoViewer
-from app.ui.review_view import REVIEW_SHORTCUTS, ReviewView
 from app.ui.scan_view import ScanView
 from app.ui.setup_view import SetupView
 from tests.test_family import Crowd
@@ -110,7 +109,6 @@ class ReadableTests(unittest.TestCase):
     def _screens(self):
         """Every screen and window, one after the other, filled with something."""
         photos = _library()
-        photos[2].verdict = Verdict.DELETE
         photos[1].faces, photos[1].face_count = (Face(0.4, 0.2, 0.2, 0.3, True, 90.0, 0.1, 0.5, 0.9),), 1
         photos[0].faces, photos[0].face_count = (Face(0.4, 0.2, 0.2, 0.3, True, 90.0, 0.9, 0.5, 0.9),), 1
         clusters = _clusters(photos)
@@ -126,19 +124,19 @@ class ReadableTests(unittest.TestCase):
         done = FinalCheckView()
         done.load(photos, _clusters(photos, {p.id for p in photos}), Amount.BALANCED, True)
         yield "sorted", done
-        review = ReviewView()
-        review.load_data(clusters, {c.id: [p for p in photos if p.cluster_id == c.id] for c in clusters},
-                         has_undo=True, events=[])
-        yield "detailed review", review
-        yield "compare", CompareDialog(photos[:2], image_px=200, note="Only the first eight are shown.",
-                                       reasons={p.id: "Sharper" for p in photos})
-        yield "quick compare", CompareDialog(photos[:2], image_px=200, quick=True)
+        search = FinalCheckView()
+        search.load(photos, clusters, Amount.BALANCED, True)
+        search.start_finding()
+        search._find_field.setText("best")
+        search._find()
+        yield "finding a photo", search
+        yield "compare", CompareDialog(photos[:2], image_px=200, reasons={p.id: "Sharper" for p in photos})
         yield "viewer", PhotoViewer(photos, reason_for=lambda photo: "Eyes closed")
         yield "settings", SettingsDialog()
-        yield "sort", ApplyConfirmDialog(3, 2, 1, 1, last_copy_delete_count=1, delete_bytes=5)
+        yield "sort", ApplyConfirmDialog(3, 2, 1, archive_bytes=5, not_photos=1)
         yield "free space", FreeSpaceDialog(3, 5_000_000, lambda: None, None)
         yield "copy", CopyDialog(photos, check.suggestions(), False, "C:/x", Arrange.EVENTS, "")
-        yield "shortcuts", ShortcutsHelpDialog(REVIEW_SHORTCUTS)
+        yield "shortcuts", ShortcutsHelpDialog(KEYS)
         yield "put back", UndoResultDialog(3, 1)
         crowd = Crowd()
         for n in range(8):

@@ -5,9 +5,7 @@ import unittest
 from PIL import Image
 
 from app.core.models import Photo
-from app.core.thumbnails import (
-    PreviewCache, ThumbnailCache, cache_key, valid_keys,
-)
+from app.core.thumbnails import ThumbnailCache, cache_key, remove_old_previews, valid_keys
 
 
 def _img(folder: str, name: str, color=(120, 90, 60)) -> str:
@@ -69,41 +67,20 @@ class ThumbnailAccumulationTests(unittest.TestCase):
             self.assertEqual(["KEEP.u2.jpg"], os.listdir(cache.cache_dir))
 
 
-class PreviewAccumulationTests(unittest.TestCase):
-    def test_preview_keyed_by_sha_and_size(self):
+class OldPreviewTests(unittest.TestCase):
+    def test_what_the_old_screen_kept_is_cleared_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as folder:
-            src = _img(folder, "a.jpg")
-            cache = PreviewCache(os.path.join(folder, "prev"))
-            cache.generate_preview(_photo("id1", src, "SHA_A"), 400)
-            cache.generate_preview(_photo("id2", src, "SHA_A"), 400)  # rescan
-            files = os.listdir(cache.cache_dir)
-            self.assertEqual(["SHA_A_400.u2.jpg"], files)
-
-    def test_prune_keeps_all_sizes_of_current_photos(self):
-        with tempfile.TemporaryDirectory() as folder:
-            src = _img(folder, "a.jpg")
-            other = _img(folder, "b.jpg", (10, 10, 200))
-            cache = PreviewCache(os.path.join(folder, "prev"))
-            cache.generate_preview(_photo("i1", src, "KEEP"), 400)
-            cache.generate_preview(_photo("i1", src, "KEEP"), 800)
-            cache.generate_preview(_photo("i2", other, "STALE"), 400)
-            self.assertEqual(3, len(os.listdir(cache.cache_dir)))
-
-            removed = cache.prune({"KEEP"})
-            self.assertEqual(1, removed)
-            self.assertEqual(
-                {"KEEP_400.u2.jpg", "KEEP_800.u2.jpg"},
-                set(os.listdir(cache.cache_dir)),
-            )
-
-    def test_prune_removes_leftover_tmp_files(self):
-        with tempfile.TemporaryDirectory() as folder:
-            cache = PreviewCache(os.path.join(folder, "prev"))
-            # An interrupted write can leave a .tmp file behind.
-            with open(os.path.join(cache.cache_dir, "x_400.jpg.99.tmp"), "w") as f:
-                f.write("junk")
-            cache.prune({"anything"})
-            self.assertEqual([], os.listdir(cache.cache_dir))
+            remove_old_previews(folder)     # nothing there: fine
+            old = os.path.join(folder, ".photobrain", "previews")
+            thumbs = os.path.join(folder, ".photobrain", "thumbs")
+            for place in (old, thumbs):
+                os.makedirs(place)
+                _img(place, "SHA_A_400.u2.jpg")
+            photo = _img(folder, "a.jpg")
+            remove_old_previews(folder)
+            self.assertFalse(os.path.exists(old))
+            self.assertTrue(os.path.isfile(photo))
+            self.assertEqual(["SHA_A_400.u2.jpg"], os.listdir(thumbs))
 
 
 class ValidKeysTests(unittest.TestCase):

@@ -1,5 +1,4 @@
-"""PERF-11: review autosave writes only what changed, and the review screen
-loads every photo in one query (same per-group order as before)."""
+"""PERF-11: saving after a change writes only what changed."""
 import os
 import tempfile
 import unittest
@@ -34,15 +33,8 @@ class Perf11Tests(unittest.TestCase):
         self.store.close()
         self.tmp.cleanup()
 
-    def test_grouped_query_matches_per_cluster_queries(self):
-        grouped = self.store.get_photos_grouped_by_cluster("s1")
-        for c in self.clusters:
-            self.assertEqual([p.id for p in self.store.get_photos_by_cluster(c.id)],
-                             [p.id for p in grouped[c.id]])
-        self.assertEqual(["b", "a", "t"], [p.id for p in grouped["c1"]])  # score desc, rowid tiebreak
-
     def test_only_changed_photos_and_groups_are_written(self):
-        window = SimpleNamespace(store=self.store, session_id="s1", review_view=SimpleNamespace(
+        window = SimpleNamespace(store=self.store, session_id="s1", final_check_view=SimpleNamespace(
             get_all_photos=lambda: self.photos, get_all_clusters=lambda: self.clusters))
         window._persisted_photos = {p.id: main_window._photo_review_state(p) for p in self.photos}
         window._persisted_clusters = {c.id: main_window._cluster_review_state(c) for c in self.clusters}

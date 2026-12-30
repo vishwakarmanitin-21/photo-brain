@@ -39,14 +39,14 @@ class ReviewPersistenceTests(unittest.TestCase):
         self.photo.user_override = True
         self.cluster.delete_count = 1
         self.cluster.reviewed = True
-        review_view = SimpleNamespace(
+        final_check_view = SimpleNamespace(
             get_all_photos=lambda: [self.photo],
             get_all_clusters=lambda: [self.cluster],
         )
         window = SimpleNamespace(
             store=self.store,
             session_id=self.session_id,
-            review_view=review_view,
+            final_check_view=final_check_view,
         )
 
         MainWindow._persist_review_state(window)

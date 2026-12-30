@@ -4,22 +4,13 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QCheckBox, QDialogButtonBox, QFormLayout, QGroupBox,
     QMessageBox, QComboBox, QWidget, QProgressDialog,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 
 from app.core.arrange import Arrange
-from app.core.models import DEFAULT_PHASH_THRESHOLD
 from app.ui import theme
-from app.util.recycle_bin import recycle_bin_room
+from app.util.paths import get_log_dir
 from app.workers.task_worker import TaskWorker
-
-
-# UX-14: plain-language grouping presets mapped to the raw pHash threshold.
-# The number stays available under "Advanced" for power users.
-GROUPING_PRESETS = [
-    ("Only near-identical", 8),
-    ("Similar shots (recommended)", DEFAULT_PHASH_THRESHOLD),
-    ("Loose grouping", 24),
-]
 
 
 def _format_bytes(n: float) -> str:
@@ -141,7 +132,6 @@ class FreeSpaceDialog(QDialog):
 class SettingsDialog(QDialog):
     def __init__(
         self,
-        threshold: int = DEFAULT_PHASH_THRESHOLD,
         event_gap_hours: float = 4.0,
         face_detection_enabled: bool = True,
         parent=None,
@@ -154,49 +144,6 @@ class SettingsDialog(QDialog):
         self.setMinimumWidth(350)
 
         layout = QVBoxLayout(self)
-
-        # Clustering group
-        group = QGroupBox("Similar photos")
-        group_layout = QVBoxLayout()
-
-        # Plain-language preset picker (UX-14).
-        preset_form = QFormLayout()
-        self._preset_combo = QComboBox()
-        for label_text, _value in GROUPING_PRESETS:
-            self._preset_combo.addItem(label_text)
-        self._preset_combo.addItem("Custom")  # last item = advanced value
-        self._preset_combo.setToolTip(
-            "How alike photos must be to appear as one group in the detailed review")
-        preset_form.addRow("Group in detailed review:", self._preset_combo)
-
-        group_layout.addLayout(preset_form)
-
-        # Advanced: the raw pHash threshold, hidden by default.
-        self._advanced_check = QCheckBox("Set the exact limit")
-        theme.style_check(self._advanced_check)
-        group_layout.addWidget(self._advanced_check)
-
-        self._advanced_box = QWidget()
-        adv_form = QFormLayout(self._advanced_box)
-        adv_form.setContentsMargins(0, 0, 0, 0)
-        self._threshold_spin = QSpinBox()
-        self._threshold_spin.setRange(1, 30)
-        self._threshold_spin.setValue(threshold)
-        self._threshold_spin.setToolTip("Lower: photos must be more alike")
-        adv_form.addRow("Largest difference:", self._threshold_spin)
-        adv_hint = QLabel("From 1 (nearly identical) to 30 (loosely alike).")
-        theme.style_text(adv_hint, theme.SMALL_PT, soft=True)
-        adv_form.addRow("", adv_hint)
-        self._advanced_box.setVisible(False)
-        group_layout.addWidget(self._advanced_box)
-
-        self._advanced_check.toggled.connect(self._advanced_box.setVisible)
-        self._preset_combo.activated.connect(self._on_preset_chosen)
-        self._threshold_spin.valueChanged.connect(self._sync_preset_to_threshold)
-        self._sync_preset_to_threshold(threshold)
-
-        group.setLayout(group_layout)
-        layout.addWidget(group)
 
         # Events group
         event_group = QGroupBox("Events")
@@ -248,7 +195,7 @@ class SettingsDialog(QDialog):
         detect_group.setLayout(detect_form)
         layout.addWidget(detect_group)
 
-        # Storage group — thumbnail/preview cache management
+        # Storage group: small pictures and the log
         storage_group = QGroupBox("Storage")
         storage_layout = QVBoxLayout()
         self._cache_label = QLabel()
@@ -256,12 +203,15 @@ class SettingsDialog(QDialog):
         storage_layout.addWidget(self._cache_label)
         self._clear_cache_btn = QPushButton("Clear small previews")
         self._clear_cache_btn.setToolTip(
-            "Delete cached thumbnails and previews for this folder. They "
-            "rebuild automatically the next time you view photos. Your "
-            "photos and review progress are not affected."
-        )
+            "Delete the small pictures kept for this folder. They are made again the "
+            "next time you open it. Your photos and your choices are not affected.")
         self._clear_cache_btn.clicked.connect(self._on_clear_cache)
         storage_layout.addWidget(self._clear_cache_btn)
+        self._log_btn = QPushButton("Open the log folder")
+        self._log_btn.setToolTip("What PhotoBrain did in this folder, and which files it moved where")
+        self._log_btn.setEnabled(bool(source_folder))
+        self._log_btn.clicked.connect(self._open_logs)
+        storage_layout.addWidget(self._log_btn)
         storage_group.setLayout(storage_layout)
         layout.addWidget(storage_group)
         self._refresh_cache_label()
@@ -282,6 +232,9 @@ class SettingsDialog(QDialog):
         self._cache_label.setText(f"Small previews: {_format_bytes(size)}")
         self._clear_cache_btn.setEnabled(size > 0)
 
+    def _open_logs(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(get_log_dir(self._source_folder)))
+
     def _on_clear_cache(self):
         from app.core.thumbnails import clear_image_caches
         freed = clear_image_caches(self._source_folder)
@@ -289,27 +242,9 @@ class SettingsDialog(QDialog):
         QMessageBox.information(
             self, "Previews cleared",
             f"Freed {_format_bytes(freed)}.\n\n"
-            "Previews rebuild automatically the next time you view photos. "
-            "Your photos and review progress were not affected.",
+            "They are made again the next time you open the folder. "
+            "Your photos and your choices were not affected.",
         )
-
-    def _on_preset_chosen(self, index: int):
-        """User picked a named preset — push its value into the threshold."""
-        if 0 <= index < len(GROUPING_PRESETS):
-            self._threshold_spin.setValue(GROUPING_PRESETS[index][1])
-        # "Custom" (last item) leaves the threshold as-is.
-
-    def _sync_preset_to_threshold(self, value: int):
-        """Reflect the current threshold in the preset combo — a preset name
-        if it matches one exactly, otherwise 'Custom'."""
-        for i, (_label, preset_value) in enumerate(GROUPING_PRESETS):
-            if value == preset_value:
-                self._preset_combo.setCurrentIndex(i)
-                return
-        self._preset_combo.setCurrentIndex(self._preset_combo.count() - 1)  # Custom
-
-    def threshold(self) -> int:
-        return self._threshold_spin.value()
 
     def event_gap_hours(self) -> float:
         return self._event_gap_spin.value()
@@ -323,10 +258,8 @@ class SettingsDialog(QDialog):
 
 class ApplyConfirmDialog(QDialog):
     def __init__(
-        self, keep: int, archive: int, delete: int, review: int, parent=None,
-        last_copy_delete_count: int = 0,
-        keep_bytes: int = 0, archive_bytes: int = 0, delete_bytes: int = 0,
-        not_photos: int = 0, noun: str = "photo", arrange: Arrange = Arrange.TOGETHER, source_folder: str = "",
+        self, keep: int, archive: int, review: int, parent=None, keep_bytes: int = 0, archive_bytes: int = 0,
+        not_photos: int = 0, noun: str = "photo", arrange: Arrange = Arrange.TOGETHER,
     ):
         super().__init__(parent)
         self.setWindowTitle("Sort Photos")
@@ -355,8 +288,6 @@ class ApplyConfirmDialog(QDialog):
         if not_photos > 0:
             line(f"{not_photos:,} of them {'is a screenshot, document or graphic: that goes' if not_photos == 1 else 'are screenshots, documents and graphics: those go'}"
                  " to 06_NOT_PHOTOS", soft=True)
-        if delete > 0:
-            line(f"Recycle Bin: {photos(delete, delete_bytes)}", bold=True)
         if review > 0:
             line(f"Not decided: {photos(review, 0)}, left where they are")
         self._arrange = QComboBox()
@@ -369,31 +300,7 @@ class ApplyConfirmDialog(QDialog):
             line("Arrange them:")
             layout.addWidget(self._arrange)
         layout.addSpacing(6)
-
-        if last_copy_delete_count > 0:
-            noun = "file" if last_copy_delete_count == 1 else "files"
-            last_copy_warning = QLabel(
-                f"Last-copy warning: {last_copy_delete_count} {noun} belong "
-                "to photos whose every scanned byte-for-byte copy is marked "
-                "DELETE. No scanned copy will remain outside the Recycle Bin."
-            )
-            last_copy_warning.setWordWrap(True)
-            last_copy_warning.setStyleSheet(
-                "font-size: 12px; color: #B71C1C; font-weight: bold; "
-                "padding: 8px; background-color: #FFCDD2; "
-                "border: 1px solid #EF5350; border-radius: 4px;"
-            )
-            layout.addWidget(last_copy_warning)
-            layout.addSpacing(6)
-
-        if delete > 0:
-            if source_folder and recycle_bin_room(source_folder) == 0:
-                line("This drive has no Recycle Bin: Windows deletes these photos for good.", bold=True)
-            freed = f"Frees ~{_format_bytes(delete_bytes)} once you empty the Recycle Bin. " if delete_bytes else ""
-            line(f"{freed}Photos in the Recycle Bin can only be brought back from Windows. "
-                 "Everything else you can put back from PhotoBrain.", soft=True)
-        else:
-            line("Nothing is deleted, and you can put every photo back afterwards.", soft=True)
+        line("Nothing is deleted, and you can put every photo back afterwards.", soft=True)
         layout.addSpacing(10)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -402,26 +309,16 @@ class ApplyConfirmDialog(QDialog):
         cancel_btn = buttons.button(QDialogButtonBox.Cancel)
         theme.style_primary(ok_btn)
         theme.style_secondary(cancel_btn)
-        # UX-10: when deletes are involved, don't let a stray Enter confirm the
-        # dialog straight into the Recycle Bin — make Cancel the default so the
-        # user must deliberately click Apply.
-        if delete > 0:
-            ok_btn.setAutoDefault(False)
-            ok_btn.setDefault(False)
-            cancel_btn.setAutoDefault(True)
-            cancel_btn.setDefault(True)
-            cancel_btn.setFocus()
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-
 
     def arrange(self) -> Arrange:
         return Arrange(self._arrange.currentData())
 
 
 class ShortcutsHelpDialog(QDialog):
-    """Lists the review keyboard shortcuts so they're discoverable."""
+    """Lists what the keys do, for the screen in use."""
 
     def __init__(self, shortcuts: list[tuple[str, str]], parent=None):
         super().__init__(parent)

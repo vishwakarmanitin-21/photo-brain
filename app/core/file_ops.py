@@ -38,22 +38,6 @@ def export_photos(
     return result.copied + result.there_already, result.failed
 
 
-def find_last_copy_deletions(photos: list[Photo]) -> list[Photo]:
-    """Return DELETE photos whose every scanned exact copy is also DELETE."""
-    copy_groups: dict[str, list[Photo]] = {}
-    for photo in photos:
-        # A missing SHA cannot be matched safely, so treat that file as its
-        # own known copy rather than assuming another photo will survive.
-        key = photo.sha256 or f"__unique_{photo.id}"
-        copy_groups.setdefault(key, []).append(photo)
-
-    risky: list[Photo] = []
-    for group in copy_groups.values():
-        if group and all(photo.verdict == Verdict.DELETE for photo in group):
-            risky.extend(group)
-    return sorted(risky, key=lambda photo: photo.filepath)
-
-
 class FileOperator:
     def __init__(self, source_folder: str, store: SessionStore, session_id: str):
         self.source_folder = source_folder

@@ -1,12 +1,12 @@
 """Full-size photo viewer (FEAT-07): look at one photo large, zoom to 100%
-and pan to check focus and eyes, flick through the grid with the arrow keys,
-and decide with K/A/D — without leaving the app.
+and pan to check focus and eyes, go to the next one with the arrow keys, and
+decide with the buttons or K and A, without leaving the app.
 
 Opens instantly with a screen-sized decode; the full-resolution decode is
 loaded in the background only when the view needs more pixels than that
 (zooming past the screen-sized copy). Neighbouring photos are prefetched so
 ←/→ feels immediate. Widgets only — decisions go back through callbacks so
-the review screen stays the single owner of verdicts and undo.
+the final check stays the single owner of verdicts and undo.
 """
 import math
 import os
@@ -24,26 +24,13 @@ from app.ui.face_marks import face_marks
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import WHEEL_STEP, ZoomPanView
 
-_KEY_VERDICT = {
-    Qt.Key_K: Verdict.KEEP, Qt.Key_A: Verdict.ARCHIVE, Qt.Key_D: Verdict.DELETE,
-    Qt.Key_Delete: Verdict.DELETE, Qt.Key_R: Verdict.REVIEW,
-}
+_KEY_VERDICT = {Qt.Key_K: Verdict.KEEP, Qt.Key_A: Verdict.ARCHIVE}
 SCREEN_CACHE = 7   # screen-sized decodes kept (current + neighbours)
 PREFETCH = (1, -1, 2)
 SKIP_MS = 5000
 
-VIEWER_HELP = ("←/→ previous/next  ·  K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  "
-               "Space or double-click: fit ↔ 100%  ·  wheel or +/−: zoom  ·  drag: pan  ·  "
-               "F: show faces  ·  O: open in Windows  ·  Esc: back to the grid")
-
-
-VIDEO_HELP = ("Space or double-click: play and pause  ·  , and . : 5 seconds back or on  ·  ←/→ previous/next  ·  "
-              "K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  O: open in Windows  ·  "
-              "Esc: back to the grid")
-
-# In the final check, where buttons say the rest.
-QUICK_HELP = "Turn the wheel or double-click to zoom, drag to move.  ←/→ previous and next, F shows the faces, Esc closes."
-QUICK_VIDEO_HELP = "Space plays and pauses.  ←/→ previous and next, Esc closes."
+HELP = "Turn the wheel or double-click to zoom, drag to move.  ←/→ previous and next, F shows the faces, Esc closes."
+VIDEO_HELP = "Space plays and pauses, comma and full stop skip 5 seconds.  ←/→ previous and next, Esc closes."
 
 
 class _Loaded(QObject):
@@ -67,14 +54,12 @@ class _Load(QRunnable):
 class PhotoViewer(QDialog):
     def __init__(self, photos: list[Photo], start_index: int = 0,
                  on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None, on_swap=None,
-                 quick: bool = False, swap_text: Optional[Callable[[Photo], str]] = None,
+                 swap_text: Optional[Callable[[Photo], str]] = None,
                  shots_of: Optional[Callable[[Photo], Sequence[Photo]]] = None):
-        """`quick`, for the final check: buttons to decide with, no scores and no Delete.
-        `swap_text` names the button for `on_swap`; empty where there is nothing to swap.
+        """`swap_text` names the button for `on_swap`; empty where there is nothing to swap.
         `shots_of` gives the similar shots a photo stands among: they are counted
         together, and the zoom stays while flicking through them."""
         super().__init__(parent)
-        self._quick = quick
         self._swap_text = swap_text or (lambda photo: "")
         self._shots_of = shots_of or (lambda photo: ())
         self._carried: Optional[tuple[float, float, float]] = None     # the zoom of the shot before
@@ -124,10 +109,7 @@ class PhotoViewer(QDialog):
         layout.addWidget(self._body, 1)
         self._help = QLabel()
         theme.style_text(self._help, theme.SMALL_PT, soft=True)
-        if quick:
-            layout.addLayout(self._build_buttons())
-        else:
-            layout.addWidget(self._help)
+        layout.addLayout(self._build_buttons())
 
         screen = (parent.screen() if parent is not None else None)
         if screen is not None:
@@ -265,11 +247,7 @@ class PhotoViewer(QDialog):
         photo = self.current_photo()
         self._stop_video()
         self._play_btn.setVisible(photo.is_video)
-        if self._quick:
-            self._help.setText(QUICK_VIDEO_HELP if photo.is_video else QUICK_HELP)
-        else:
-            text = VIDEO_HELP if photo.is_video else VIEWER_HELP
-            self._help.setText(f"S: keep this one instead of the kept shot  ·  {text}" if self._on_swap else text)
+        self._help.setText(VIDEO_HELP if photo.is_video else HELP)
         self._mark_faces()
         cached = self._screen_images.get(photo.id)
         if cached is not None and not cached.isNull():
@@ -287,8 +265,7 @@ class PhotoViewer(QDialog):
 
     def _update_info(self):
         photo = self.current_photo()
-        quality = max(0, min(100, round((photo.quality_score or 0) * 100)))
-        about = f"Video, {length_text(photo.duration)}" if photo.is_video else "" if self._quick else f"Quality {quality}/100"
+        about = f"Video, {length_text(photo.duration)}" if photo.is_video else ""
         who = ", ".join(dict.fromkeys(self._names_for(photo).values()))
         self._title.setText("   ·   ".join(text for text in (
             self._place(photo), photo.filename, about, who) if text))
@@ -299,8 +276,7 @@ class PhotoViewer(QDialog):
         self._view.setAccessibleName(f"{self._title.text()}. {self._verdict.text()}")
         theme.announce(self, self._view.accessibleName())
         self._update_zoom_label()
-        if self._quick:
-            self._update_buttons(photo)
+        self._update_buttons(photo)
 
     def _place(self, photo: Photo) -> str:
         shots = [p.id for p in self._shots_of(photo)]
@@ -361,8 +337,7 @@ class PhotoViewer(QDialog):
                 self._on_undo()
                 self._update_info()
         elif key in _KEY_VERDICT and not mods & (Qt.ControlModifier | Qt.AltModifier):
-            if not self._quick or key in (Qt.Key_K, Qt.Key_A):
-                self._decide(_KEY_VERDICT[key])
+            self._decide(_KEY_VERDICT[key])
         elif key == Qt.Key_S and self._on_swap and not mods & (Qt.ControlModifier | Qt.AltModifier):
             self._swap()
         elif key in (Qt.Key_Right, Qt.Key_PageDown):

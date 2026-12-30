@@ -8,14 +8,16 @@ from PIL import Image
 
 from PySide6.QtWidgets import QApplication
 
-from app.ui.hover_preview import PREVIEW_MAX
 from app.ui.image_loading import load_bounded_image
 from app.ui.setup_view import _FolderCountWorker
 from app.ui.scan_view import ScanView
 
 
+PREVIEW_MAX = 1000
+
+
 class BoundedPixmapTests(unittest.TestCase):
-    """UX-03: hover preview must decode downscaled, never the full original."""
+    """UX-03: a large picture must be decoded downscaled, never the full original."""
 
     @classmethod
     def setUpClass(cls):

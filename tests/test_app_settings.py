@@ -38,27 +38,15 @@ class RoundTripTests(unittest.TestCase):
         return AppSettings(QSettings(self._path, QSettings.IniFormat))
 
     def test_scan_defaults_round_trip(self):
-        self._settings().save_scan_defaults(9, 3, 6.5, False)
+        self._settings().save_scan_defaults(6.5, False)
         s = self._settings()
-        self.assertEqual(9, s.threshold(17))
-        self.assertEqual(3, s.keep_per_cluster(2))
         self.assertEqual(6.5, s.event_gap_hours(4.0))
         self.assertFalse(s.face_detection(True))
 
     def test_defaults_used_when_unset(self):
         s = self._settings()
-        self.assertEqual(17, s.threshold(17))
         self.assertTrue(s.face_detection(True))
-        self.assertEqual(180, s.zoom(180))
-
-    def test_zoom_and_hide_round_trip(self):
-        s1 = self._settings()
-        s1.save_zoom(320)
-        s1.save_hide_singletons(False)
-        s2 = self._settings()
-        self.assertEqual(320, s2.zoom(180))
-        self.assertFalse(s2.hide_singletons(True))
-
+        self.assertEqual(100, s.check_zoom())
 
 if __name__ == "__main__":
     unittest.main()

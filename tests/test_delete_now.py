@@ -1,19 +1,13 @@
-"""Interim 'Delete Marked Now': purge recycled records + reconcile clusters,
-and the review button that reflects how many are queued for the Recycle Bin."""
+"""Photos that went to the Recycle Bin leave the notes, and their groups are counted again."""
 import os
 import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtWidgets import QApplication
-
 from app.core.models import Photo, Verdict, Cluster, DupType
 from app.core.session_store import SessionStore
 from app.core.file_ops import FileOperator
-from app.ui.review_view import ReviewView
 
 
 def _photo(pid, cid, verdict=Verdict.REVIEW):
@@ -54,31 +48,9 @@ class PurgePhotosTests(unittest.TestCase):
         self.assertEqual(3, len(store.get_photos_by_session("s1")))
 
 
-class DeleteNowButtonTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_button_enables_and_counts_deletes(self):
-        rv = ReviewView()
-        self.addCleanup(rv.deleteLater)
-        rv.load_data([Cluster(id="c", label="c", member_count=2)],
-                     {"c": [_photo("a", "c"), _photo("b", "c")]},
-                     has_undo=False, events=[])
-        rv.set_hide_singletons(False)
-        rv._cluster_list.setCurrentRow(0)
-        # nothing marked -> disabled
-        self.assertFalse(rv._delete_now_btn.isEnabled())
-        # mark one for delete -> enabled, count shown
-        rv._select_photo("a")
-        rv._mark_delete()
-        self.assertTrue(rv._delete_now_btn.isEnabled())
-        self.assertIn("(1)", rv._delete_now_btn.text())
-
-
 class DeleteNowIntegrationTests(unittest.TestCase):
-    """The core of _on_delete_now without the UI: recycle just the DELETE
-    subset, purge the gone records, leave KEEP photos + records intact."""
+    """Recycle just the DELETE subset, purge the gone records, leave KEEP photos
+    and records intact."""
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()

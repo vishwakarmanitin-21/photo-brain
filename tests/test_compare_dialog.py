@@ -1,15 +1,13 @@
 import os
 import unittest
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton
 
-from app.core.models import Cluster, Photo, Verdict
+from app.core.models import Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
-from app.ui.review_view import ReviewView
 from qt_photo_folder import photo_folder
 
 
@@ -46,37 +44,8 @@ class CompareDialogTests(unittest.TestCase):
             self.assertTrue(photos[1].user_override)
 
 
-class CompareIntegrationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = QApplication.instance() or QApplication([])
-
-    def test_changes_reflect_in_grid_and_are_undoable(self):
-        with photo_folder() as folder:
-            rv = ReviewView()
-            self.addCleanup(rv.deleteLater)
-            photos = [_photo(folder, "a", 0.5), _photo(folder, "b", 0.4)]
-            rv.load_data([Cluster(id="c1", label="c1", member_count=2)],
-                         {"c1": photos}, has_undo=False, events=[])
-            rv._cluster_list.setCurrentRow(0)
-
-            def fake_exec(self_dlg):
-                # Simulate the user marking photo b as DELETE in the dialog.
-                photos[1].verdict = Verdict.DELETE
-                photos[1].user_override = True
-                return 0
-
-            with patch.object(CompareDialog, "exec", fake_exec):
-                rv._open_compare()
-
-            self.assertEqual(Verdict.DELETE, photos[1].verdict)
-            # And it's a single Ctrl+Z away from being undone.
-            rv._undo_verdict()
-            self.assertEqual(Verdict.KEEP, photos[1].verdict)
-
-
-class QuickCompareTests(unittest.TestCase):
-    """From the final check: one click chooses and closes, nothing can be deleted."""
+class ChoosingTests(unittest.TestCase):
+    """One click chooses and closes, nothing can be deleted."""
 
     @classmethod
     def setUpClass(cls):
@@ -86,7 +55,7 @@ class QuickCompareTests(unittest.TestCase):
         folder = self.enterContext(photo_folder())
         photos = [_photo(folder, "a", 0.9), _photo(folder, "b", 0.5)]
         photos[0].verdict, photos[1].verdict = Verdict.KEEP, Verdict.ARCHIVE
-        dialog = CompareDialog(photos, image_px=100, quick=True)
+        dialog = CompareDialog(photos, image_px=100)
         self.addCleanup(dialog.deleteLater)
         return dialog, photos
 

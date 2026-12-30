@@ -1,9 +1,8 @@
-"""FEAT-07: full-size viewer (fit / 100% / zoom / pan, ←/→, K/A/D, Ctrl+Z),
-the shared zoom-pan panel, Compare's linked zoom, and Ctrl+wheel tile size."""
+"""FEAT-07: full-size viewer (fit / 100% / zoom / pan, ←/→, K/A, Ctrl+Z),
+the shared zoom-pan panel and Compare's linked zoom."""
 import os
 import time
 import unittest
-from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -13,10 +12,9 @@ from PySide6.QtGui import QColor, QImage, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from app.core.models import Cluster, Photo, Verdict
+from app.core.models import Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
 from app.ui.photo_viewer import PhotoViewer
-from app.ui.review_view import ReviewView
 from app.ui.zoom_pan_view import ZoomPanView
 from qt_photo_folder import photo_folder
 
@@ -154,6 +152,8 @@ class PhotoViewerTests(unittest.TestCase):
             QTest.keyClick(viewer, Qt.Key_Right)                 # stops at the end
             self.assertEqual("p2", viewer.current_photo().id)
             QTest.keyClick(viewer, Qt.Key_K)
+            for key in (Qt.Key_D, Qt.Key_Delete, Qt.Key_R):      # nothing is deleted from here
+                QTest.keyClick(viewer, key)
             self.assertEqual([("p2", Verdict.KEEP)], decided)
             QTest.keyClick(viewer, Qt.Key_Z, Qt.ControlModifier)
             self.assertEqual([True], undone)
@@ -165,75 +165,6 @@ class PhotoViewerTests(unittest.TestCase):
             self.assertEqual(100, viewer._view.zoom_percent())
             QTest.keyClick(viewer, Qt.Key_Left)
             self.assertEqual("p1", viewer.current_photo().id)
-
-
-class ReviewIntegrationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.app = _app()
-
-    def _view(self, folder):
-        rv = ReviewView()
-        self.addCleanup(rv.deleteLater)
-        photos = [_photo(_jpeg(folder, f"{i}.jpg"), f"p{i}", score=0.9 - i / 10) for i in range(3)]
-        rv.load_data([Cluster(id="c1", label="c1", member_count=3)], {"c1": photos},
-                     has_undo=False, events=[])
-        rv.set_hide_singletons(False)
-        return rv, photos
-
-    def test_double_click_opens_the_viewer_on_that_photo(self):
-        with photo_folder() as d:
-            rv, photos = self._view(d)
-            opened = []
-
-            class FakeViewer:
-                def __init__(self, ps, index, **kw):
-                    opened.append(ps[index].id)
-                    self._p = ps[index]
-
-                def exec(self):
-                    return 0
-
-                def current_photo(self):
-                    return self._p
-
-            with patch("app.ui.review_view.PhotoViewer", FakeViewer):
-                rv._thumb_widgets["p2"].open_requested.emit("p2")
-            self.assertEqual(["p2"], opened)
-            self.assertEqual("p2", rv._selected_photo_id)      # grid follows the viewer
-
-    def test_viewer_decision_counts_and_undoes_like_a_tile_decision(self):
-        with photo_folder() as d:
-            rv, photos = self._view(d)
-            rv._reset_verdict_history()
-            rv._viewer_set_verdict(photos[1], Verdict.DELETE)
-            self.assertEqual(Verdict.DELETE, photos[1].verdict)
-            self.assertTrue(photos[1].user_override)
-            rv._viewer_undo()
-            self.assertEqual(Verdict.REVIEW, photos[1].verdict)
-
-    def test_ctrl_wheel_on_the_grid_changes_tile_size(self):
-        with photo_folder() as d:
-            rv, _ = self._view(d)
-            before = rv._zoom_slider.value()
-            ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
-                             Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False)
-            QApplication.sendEvent(rv._grid.viewport(), ev)
-            self.assertGreater(rv._zoom_slider.value(), before)
-
-    def test_space_in_the_search_box_types_instead_of_opening(self):
-        with photo_folder() as d:
-            rv, _ = self._view(d)
-            rv.resize(1800, 800)
-            rv.show()
-            self.addCleanup(rv.close)
-            QApplication.processEvents()
-            rv._search_box.setFocus()
-            QApplication.processEvents()
-            with patch.object(ReviewView, "_open_viewer") as open_viewer:
-                QTest.keyClick(rv._search_box, Qt.Key_Space)
-            open_viewer.assert_not_called()
-            self.assertEqual(" ", rv._search_box.text())
 
 
 class CompareLinkedZoomTests(unittest.TestCase):

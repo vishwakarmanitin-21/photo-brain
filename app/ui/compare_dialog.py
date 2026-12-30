@@ -13,7 +13,6 @@ from app.ui import theme
 from app.ui.face_marks import face_marks
 from app.ui.face_strip import FaceStrip
 from app.core.scoring import best_first
-from app.core.video import length_text
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import ZoomPanView
 
@@ -52,29 +51,14 @@ class _LoadTask(QRunnable):
             pass  # the dialog closed before this decode finished — nothing to update
 
 
-def _fmt_size(n: float) -> str:
-    n = n or 0
-    for unit in ("B", "KB", "MB", "GB"):
-        if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} GB"
-
-
-def _rating(score: float) -> int:
-    return max(0, min(100, round(score * 100)))
-
-
 class _PhotoPanel(QFrame):
-    """One photo in the compare row: large image, stats, verdict buttons."""
+    """One photo in the compare row: large image, reason, buttons."""
 
     only_this_requested = Signal()      # keep this one and set the others aside
 
-    def __init__(self, photo: Photo, is_best: bool, image_px: int, reason: str = "", parent=None,
-                 quick: bool = False):
+    def __init__(self, photo: Photo, is_best: bool, image_px: int, reason: str = "", parent=None):
         super().__init__(parent)
         self.photo = photo
-        self._also_btn: QPushButton | None = None
         self._image_px = image_px
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -99,9 +83,6 @@ class _PhotoPanel(QFrame):
             why.setAlignment(Qt.AlignCenter)
             layout.addWidget(why)
 
-        if not quick:
-            self._add_scores(layout)
-
         self._only_btn = QPushButton("Keep only this one")
         self._only_btn.setToolTip("Keeps this shot and sets the others shown here aside")
         theme.style_primary(self._only_btn)
@@ -110,24 +91,12 @@ class _PhotoPanel(QFrame):
         self._only_btn.clicked.connect(self.only_this_requested.emit)
         layout.addWidget(self._only_btn)
 
-        btn_row = QHBoxLayout()
-        if quick:
-            self._also_btn = QPushButton()
-            self._also_btn.setAutoDefault(False)
-            theme.style_secondary(self._also_btn)
-            self._also_btn.clicked.connect(
-                lambda: self._set(Verdict.ARCHIVE if self.photo.verdict == Verdict.KEEP else Verdict.KEEP))
-            btn_row.addWidget(self._also_btn)
-        for label, verdict in () if quick else [("Keep", Verdict.KEEP),
-                                                ("Set aside", Verdict.ARCHIVE),
-                                                ("Delete", Verdict.DELETE)]:
-            btn = QPushButton(label)
-            btn.setAutoDefault(False)
-            btn.setAccessibleName(f"{label}: {photo.filename}")
-            theme.style_verdict(btn, verdict)
-            btn.clicked.connect(lambda _=False, v=verdict: self._set(v))
-            btn_row.addWidget(btn)
-        layout.addLayout(btn_row)
+        self._also_btn = QPushButton()
+        self._also_btn.setAutoDefault(False)
+        theme.style_secondary(self._also_btn)
+        self._also_btn.clicked.connect(
+            lambda: self._set(Verdict.ARCHIVE if self.photo.verdict == Verdict.KEEP else Verdict.KEEP))
+        layout.addWidget(self._also_btn)
 
         self._verdict_label = QLabel()
         self._verdict_label.setAlignment(Qt.AlignCenter)
@@ -135,33 +104,6 @@ class _PhotoPanel(QFrame):
         layout.addWidget(self._verdict_label)
 
         self._refresh()
-
-    def _add_scores(self, layout: QVBoxLayout) -> None:
-        photo = self.photo
-        stats = [f"Quality {_rating(photo.quality_score)}/100",
-                 _fmt_size(photo.file_size),
-                 length_text(photo.duration) if photo.is_video else f"sharp {photo.sharpness:.0f}"]
-        if photo.face_count:
-            stats.append(f"{photo.face_count} face"
-                         + ("s" if photo.face_count > 1 else ""))
-        info = QLabel("  ·  ".join(stats))
-        theme.style_text(info, theme.SMALL_PT, soft=True)
-        info.setAlignment(Qt.AlignCenter)
-        layout.addWidget(info)
-
-        # People-photo likability signals — Compare is where you pick between
-        # two shots of the same moment, so surface the eyes/smile/facing data
-        # that decides which is the keeper.
-        if photo.face_count:
-            people = QLabel(
-                f"eyes {round(photo.eyes_open_score * 100)}%  ·  "
-                f"smile {round(photo.smile_score * 100)}%  ·  "
-                f"natural {round(photo.expression_naturalness * 100)}%  ·  "
-                f"facing {round(photo.head_pose_frontal * 100)}%"
-            )
-            theme.style_text(people, theme.SMALL_PT, soft=True)
-            people.setAlignment(Qt.AlignCenter)
-            layout.addWidget(people)
 
     @property
     def view(self) -> ZoomPanView:
@@ -185,10 +127,9 @@ class _PhotoPanel(QFrame):
         theme.announce(self, f"{self.photo.filename}: {theme.VERDICT_LABEL[verdict]}")
 
     def _refresh(self):
-        if self._also_btn is not None:
-            text = "Set aside" if self.photo.verdict == Verdict.KEEP else "Keep this one too"
-            self._also_btn.setText(text)
-            self._also_btn.setAccessibleName(f"{text}: {self.photo.filename}")
+        text = "Set aside" if self.photo.verdict == Verdict.KEEP else "Keep this one too"
+        self._also_btn.setText(text)
+        self._also_btn.setAccessibleName(f"{text}: {self.photo.filename}")
         color = theme.verdict_ink(self.photo.verdict)
         self._verdict_label.setText(theme.VERDICT_LABEL[self.photo.verdict])
         self._verdict_label.setStyleSheet(
@@ -201,19 +142,17 @@ class CompareDialog(QDialog):
     """Show a group's photos side by side so the keeper is obvious.
 
     Verdicts set here are written straight onto the shared Photo objects;
-    the caller refreshes the review grid on close.
+    the caller refreshes its screen on close. Choosing a photo closes the window.
     """
 
     def __init__(self, photos: list[Photo], parent=None, image_px: int | None = None,
-                 note: str = "", reasons: dict[str, str] | None = None,
+                 reasons: dict[str, str] | None = None,
                  names: Mapping[str, Mapping[Face, str]] | None = None,
-                 groups: Mapping[str, Mapping[Face, int]] | None = None, quick: bool = False):
+                 groups: Mapping[str, Mapping[Face, int]] | None = None):
         """By photo id: `names` says whose the faces are where that is known, `groups` gives
-        one person's faces the same number. `quick`: choosing a photo closes the window,
-        and there are no scores and no Delete."""
+        one person's faces the same number."""
         super().__init__(parent)
         self.setWindowTitle("Compare photos")
-        self._quick = quick
         screen = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
         avail = screen.availableGeometry()
         self._strip = FaceStrip(photos, names, groups)
@@ -233,17 +172,9 @@ class CompareDialog(QDialog):
 
         layout = QVBoxLayout(self)
         header = QLabel(
-            "Keep the one you like best. Turn the wheel to zoom and drag to move: every photo follows."
-            if quick else
-            "Pick the keeper with “Keep only this one”, or set each photo, then close. "
-            "Ctrl+Z afterwards undoes it. Wheel to zoom, drag to pan, "
-            "double-click for 100% — every photo follows, so you compare the same spot.")
+            "Keep the one you like best. Turn the wheel to zoom and drag to move: every photo follows.")
         theme.style_text(header, soft=True)
         layout.addWidget(header)
-        if note:
-            notice = QLabel(note)
-            theme.style_text(notice, bold=True)
-            layout.addWidget(notice)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -252,7 +183,7 @@ class CompareDialog(QDialog):
         self._panels = []
         for p in photos:
             panel = _PhotoPanel(p, is_best=(p.id == best_id), image_px=image_px,
-                                reason=(reasons or {}).get(p.id, ""), quick=quick)
+                                reason=(reasons or {}).get(p.id, ""))
             self._panels.append(panel)
             panel.only_this_requested.connect(lambda chosen=panel: self._keep_only(chosen))
             row.addWidget(panel)
@@ -313,8 +244,7 @@ class CompareDialog(QDialog):
     def _keep_only(self, chosen: _PhotoPanel):
         for panel in self._panels:
             panel._set(Verdict.KEEP if panel is chosen else Verdict.ARCHIVE)
-        if self._quick:
-            self.accept()
+        self.accept()
 
     def _mirror_view(self, source, relative_zoom: float, cx: float, cy: float):
         for panel in self._panels:

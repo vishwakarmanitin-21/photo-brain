@@ -12,7 +12,7 @@ from typing import Iterable, Mapping, Optional
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from app.core.auto_shortlist import (
@@ -23,7 +23,7 @@ from app.core.models import Cluster, Face, Photo, Verdict
 from app.core.moments import Moment, describe, group_moments
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
-from app.ui.dialogs import _format_bytes
+from app.ui.dialogs import ShortcutsHelpDialog, _format_bytes
 from app.ui.moment_rows import MomentRows
 from app.ui.photo_grid import PhotoGrid
 from app.ui.photo_viewer import PhotoViewer
@@ -53,6 +53,20 @@ _TAB_EMPTY = {
     CLUTTER: "You are keeping all of them.",
 }
 
+KEYS = [
+    ("↓  ↑", "Next or previous moment, or row of photos"),
+    ("←  →", "Next or previous photo"),
+    ("Space", "Keep this shot instead; for a single photo: keep it or set it aside"),
+    ("1 to 9", "Keep that shot of the moment"),
+    ("K", "Keep this photo too"),
+    ("A", "Set this photo aside"),
+    ("C", "Compare the shots of the moment large"),
+    ("Enter", "See the photo large"),
+    ("Ctrl+Z", "Undo your last change"),
+    ("Ctrl+F", "Find a photo by its file name"),
+    ("Ctrl +  −  0", "Everything larger, smaller, the usual size"),
+]
+
 
 def _count(n: int, noun: str = "photo") -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
@@ -61,7 +75,6 @@ def _count(n: int, noun: str = "photo") -> str:
 class FinalCheckView(theme.ThemedWidget):
     apply_requested = Signal()
     undo_requested = Signal()           # put the sorted photos back
-    details_requested = Signal()        # the detailed review
     home_requested = Signal()
     open_kept_requested = Signal()
     copy_requested = Signal()           # copy photos to another folder
@@ -88,6 +101,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
         self._same_person: Mapping[str, Mapping[Face, int]] = {}    # by photo, one number per person
         self._person = ""                       # show only this person's photos; "": all
+        self._wanted = ""                       # and only those with this in the file name
         self._rows_of: list[Moment] = []        # similar shots, shown side by side
         self._in_rows: set[str] = set()         # the photos in them
         self._copies: set[str] = set()          # exact copies of those, listed apart
@@ -129,14 +143,15 @@ class FinalCheckView(theme.ThemedWidget):
         self._more_btn = self.button("More", theme.style_secondary, "Things you rarely need here")
         more = QMenu(self._more_btn)
         more.setToolTipsVisible(True)
-        for text, tip, signal in (
+        for text, tip, on_click in (
+            ("Find a photo by name…\tCtrl+F", "Show only the photos with this in their file name", self.start_finding),
             ("Copy to a folder…", "Copies the photos you keep, or your family's, to another folder. These stay where they are.",
-             self.copy_requested),
-            ("Detailed review", "Groups, filters and scores for every photo", self.details_requested),
+             self.copy_requested.emit),
+            ("Keyboard shortcuts\tF1", "What the keys do on this screen", self._show_keys),
         ):
             action = more.addAction(text)
             action.setToolTip(tip)
-            action.triggered.connect(lambda _=False, s=signal: s.emit())
+            action.triggered.connect(lambda _=False, do=on_click: do())
         self._undo_sort = more.addAction("Put photos back")
         self._undo_sort.setToolTip("Move the photos sorted earlier back to where they were")
         self._undo_sort.triggered.connect(lambda _=False: self.undo_requested.emit())
@@ -215,6 +230,7 @@ class FinalCheckView(theme.ThemedWidget):
         choices.addWidget(self._names_box)
         self._choices_box.setVisible(False)
         layout.addWidget(self._choices_box)
+        layout.addWidget(self._build_find_row())
 
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
@@ -286,13 +302,95 @@ class FinalCheckView(theme.ThemedWidget):
             (("Ctrl++", "Ctrl+="), lambda: self._zoom_step(1)),
             (("Ctrl+-",), lambda: self._zoom_step(-1)),
             (("Ctrl+0",), lambda: self._choose_zoom(100)),
+            (("Ctrl+F",), self.start_finding),
+            (("F1",), self._show_keys),
         ):
             for key in keys:
-                shortcut = QShortcut(QKeySequence(key), page)
-                shortcut.setContext(Qt.WidgetWithChildrenShortcut)
-                shortcut.activated.connect(action)
+                self._shortcut(key, page, action)
+        self._stop_key = self._shortcut("Esc", page, self._stop_finding)
+        self._stop_key.setEnabled(False)
         self._check_page = page
         return page
+
+    @staticmethod
+    def _shortcut(key, page: QWidget, action) -> QShortcut:
+        shortcut = QShortcut(QKeySequence(key), page)
+        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(action)
+        return shortcut
+
+    # ── finding a photo by name ──
+    def _build_find_row(self) -> QWidget:
+        self._find_box = QWidget()
+        row = QHBoxLayout(self._find_box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(self.label(text="Find:"))
+        self._find_field = self.styled(QLineEdit(), theme.style_field)
+        self._find_field.setPlaceholderText("Part of the file name, for example 20261108")
+        self._find_field.setAccessibleName("Find a photo by its file name")
+        self._find_field.setMinimumWidth(320)
+        self._find_wait = QTimer(self)      # looks once, when the typing pauses
+        self._find_wait.setSingleShot(True)
+        self._find_wait.setInterval(200)
+        self._find_wait.timeout.connect(self._find)
+        self._find_field.textChanged.connect(lambda _: self._find_wait.start())
+        self._find_field.returnPressed.connect(self._go_to_found)
+        row.addWidget(self._find_field)
+        self._find_note = self.label(theme.SMALL_PT, soft=True)
+        row.addWidget(self._find_note)
+        row.addStretch(1)
+        stop = self.button("Show all photos", theme.style_link, "Stop searching (Esc)")
+        stop.clicked.connect(self._stop_finding)
+        row.addWidget(stop)
+        self._find_box.setVisible(False)
+        return self._find_box
+
+    def start_finding(self) -> None:
+        self._find_box.setVisible(True)
+        self._stop_key.setEnabled(True)
+        self._find_field.setFocus()
+        self._find_field.selectAll()
+
+    def _find(self) -> None:
+        """Show only the photos with this in their name, the first one marked."""
+        self._find_wait.stop()
+        self._wanted = self._find_field.text().strip().casefold()
+        self._show_narrowed()
+        found = [p for p in self._pending if self._shows(p)] if self._wanted else []
+        self._find_note.setText("" if not self._wanted else f"{_count(len(found), 'file' if any(p.is_video for p in found) else 'photo')} found"
+                                if found else "Nothing found")
+        theme.announce(self._find_field, self._find_note.text())
+        first = next((p for p in self._list().photos() if self._shows(p)), None) if found else None
+        if first is not None:
+            self._list().select(first.id)
+
+    def _go_to_found(self) -> None:
+        self._find()
+        if self._list().photos():
+            self._list().setFocus()
+
+    def _forget_search(self) -> None:
+        self._find_wait.stop()
+        self._find_field.blockSignals(True)
+        self._find_field.clear()
+        self._find_field.blockSignals(False)
+        self._find_note.setText("")
+        self._wanted = ""
+        self._find_box.setVisible(False)
+        self._stop_key.setEnabled(False)
+
+    def _stop_finding(self) -> None:
+        """Show everything again, still at the photo that was found."""
+        selected = self._first_selected()
+        self._forget_search()
+        self._show_tab(self._tab)
+        if selected:
+            self._list().select(selected)
+        self._list().setFocus()
+
+    def _show_keys(self) -> None:
+        ShortcutsHelpDialog(KEYS, self).exec()
 
     # ── the size of everything ──
     def zoom(self) -> int:
@@ -408,6 +506,10 @@ class FinalCheckView(theme.ThemedWidget):
         self._pending = sorted((p for p in self._photos if p.cluster_id not in sorted_already),
                                key=lambda p: (p.exif_datetime or "9999", p.filepath))
         self._pending_ids = {p.id for p in self._pending}
+        for photo in self._pending:
+            if photo.verdict == Verdict.DELETE:     # marked in an older version: nothing is deleted from here
+                photo.verdict = Verdict.ARCHIVE
+        self._forget_search()
         self._family = family
         self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
@@ -493,9 +595,12 @@ class FinalCheckView(theme.ThemedWidget):
         """Show only this person's photos, or everything again."""
         self._person = "" if name == self._person else name
         self._mark_person()
-        shown = self._tab if not self._person or self._in_view(self._tab) else next(
-            (tab for tab in _TAB_TEXT if self._in_view(tab)), self._tab)
-        self._show_tab(shown)
+        self._show_narrowed()
+
+    def _show_narrowed(self) -> None:
+        """Show what was asked for: in this list, or in the first that has some of it."""
+        here = not (self._person or self._wanted) or self._in_view(self._tab)
+        self._show_tab(self._tab if here else next((tab for tab in _TAB_TEXT if self._in_view(tab)), self._tab))
 
     def _mark_person(self) -> None:
         for name, button in self._name_buttons.items():
@@ -516,6 +621,7 @@ class FinalCheckView(theme.ThemedWidget):
         """Forget the folder, so the next one starts at the first tab."""
         self._photos, self._pending, self._clusters, self._by_id = [], [], [], {}
         self._person = ""
+        self._forget_search()
         self._rows_of, self._in_rows = [], set()
         self._rows.set_moments([])
         self._rows.forget_pictures()
@@ -581,10 +687,11 @@ class FinalCheckView(theme.ThemedWidget):
     def _is_unsure_moment(moment: Moment) -> bool:
         return moment.unsure and not any(p.user_override for p in moment.shots)
 
-    def _to_check(self, tab: str) -> int:
+    def _to_check(self, tab: str, everything: bool = False) -> int:
+        """How many of a list the user should look at: of those shown, or of all."""
         if tab == SHOTS:
-            return sum(map(self._is_unsure_moment, self._moments_in_view()))
-        return sum(map(self._is_unsure, self._in_view(tab)))
+            return sum(map(self._is_unsure_moment, self._rows_of if everything else self._moments_in_view()))
+        return sum(map(self._is_unsure, self._in_tab(tab) if everything else self._in_view(tab)))
 
     def _first_tab(self) -> str:
         """Where the user's look is needed most."""
@@ -607,42 +714,48 @@ class FinalCheckView(theme.ThemedWidget):
             return sorted(found, key=lambda p: (p.clutter, p.filepath))
         return sorted(found, key=lambda p: not self._is_unsure(p))
 
-    def _shows_person(self, photo: Photo) -> bool:
-        return not self._person or self._person in self._people.get(photo.id, {}).values()
+    def _shows(self, photo: Photo) -> bool:
+        """Whether a photo is one of those asked for, by person and by name."""
+        return ((not self._person or self._person in self._people.get(photo.id, {}).values())
+                and (not self._wanted or self._wanted in photo.filename.casefold()))
 
     def _in_view(self, tab: str) -> list[Photo]:
-        """The photos of a list that are shown: all, or those of one person."""
+        """The photos of a list that are shown: all, or only those asked for."""
         if tab == SHOTS:
             return [p for m in self._moments_in_view() for p in m.shots]
-        return [p for p in self._in_tab(tab) if self._shows_person(p)]
+        return [p for p in self._in_tab(tab) if self._shows(p)]
 
     def _moments_in_view(self) -> list[Moment]:
-        return [m for m in self._rows_of if any(map(self._shows_person, m.shots))]
+        return [m for m in self._rows_of if any(map(self._shows, m.shots))]
 
     def _show_tab(self, tab: str) -> None:
         """Fill the list. Photos the user changes stay put until the next time."""
         self._tab = tab
         self._tab_buttons[tab].setChecked(True)
         self._tab_hint.setText(
+            f"Only photos with “{self._find_field.text().strip()}” in their name. “Accept and sort” always sorts everything."
+            if self._wanted else
             f"Only photos with {self._person}. Click the name again to see all of them. "
-            "“Sort my photos” always sorts everything." if self._person
+            "“Accept and sort” always sorts everything." if self._person
             else _ASIDE_FAMILY_HINT if tab == ASIDE and self.only_family() else _TAB_TEXT[tab][1])
         photos = self._in_view(tab)
         if tab == SHOTS:
             self._rows.set_moments(self._moments_in_view())
         else:
             self._grid.set_photos(photos)
-        self._empty.setText(f"No photos of {self._person} here." if self._person else _TAB_EMPTY[tab])
+        self._empty.setText("Nothing here has this in its name." if self._wanted
+                            else f"No photos of {self._person} here." if self._person else _TAB_EMPTY[tab])
         self._body.setCurrentWidget(self._list() if photos else self._empty)
         self._refresh_counts()
 
     def _refresh_counts(self) -> None:
         kept = [p for p in self._pending if p.verdict == Verdict.KEEP]
-        aside = [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)]
+        aside = [p for p in self._pending if p.verdict == Verdict.ARCHIVE]
         left = len(self._pending) - len(kept) - len(aside)
         self._headline.setText(f"Keeping {len(kept):,} of {self._everything(len(self._pending))}")
         checks = {tab: self._to_check(tab) for tab in _TAB_TEXT}
-        look = sum(checks.values())
+        look = (sum(self._to_check(tab, everything=True) for tab in _TAB_TEXT) if self._person or self._wanted
+                else sum(checks.values()))
         parts = [f"{look:,} {'is' if look == 1 else 'are'} worth a quick look, the rest is decided" if look
                  else "Everything is decided. Accept it, or change what you like",
                  f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
@@ -882,7 +995,7 @@ class FinalCheckView(theme.ThemedWidget):
         viewer = PhotoViewer(photos, start, on_verdict=lambda photo, verdict: self._decide([photo.id], verdict),
                              on_undo=self.undo_last_change, parent=self, reason_for=self._reason,
                              names_for=lambda photo: self._people.get(photo.id, {}),
-                             on_swap=self._keep_instead, quick=True, swap_text=self._keep_text,
+                             on_swap=self._keep_instead, swap_text=self._keep_text,
                              shots_of=(lambda photo: self._rows.shots_beside(photo.id)) if self._tab == SHOTS else None)
         viewer.exec()
         self._list().select(viewer.current_photo().id)
@@ -891,5 +1004,5 @@ class FinalCheckView(theme.ThemedWidget):
         photos = [self._by_id[i] for i in photo_ids]
         before = {p.id: (p.verdict, p.user_override) for p in photos}
         CompareDialog(photos, self, reasons={p.id: self._reason(p) for p in photos}, names=self._people,
-                      groups=self._same_person, quick=True).exec()
+                      groups=self._same_person).exec()
         self._remember(before)

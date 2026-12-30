@@ -4,36 +4,34 @@ Cache files are keyed by the photo's content hash (sha256), not its
 per-scan id, so rescanning the same folder reuses the existing files
 instead of writing a fresh set every time and orphaning the old one.
 Exact-duplicate photos therefore share a single cache entry, and
-`prune()` keeps each cache bounded to the photos currently in the
+`prune()` keeps the cache bounded to the photos currently in the
 library.
 """
 import os
 import logging
 import math
-import threading
 from typing import Callable, Optional
 
 from PIL import Image, ImageOps
 
 from app.core.models import Photo
 from app.core.video import read_frame
+from app.util.paths import PHOTOBRAIN_DIR, get_thumb_dir
 # Register HEIF/HEIC with Pillow before any decode (FEAT-02).
 from app.core import image_formats  # noqa: F401
 
 log = logging.getLogger("photobrain.thumbnails")
 
 # 320 px: sharp for the default 180-pt tile at up to ~175% display scaling
-# (UX-19). Larger tiles switch to zoom previews.
+# (UX-19). Larger pictures are read from the photos themselves.
 THUMB_SIZE = (320, 320)
 THUMB_QUALITY = 85
-PREVIEW_QUALITY = 92
 
 # Cache file format tag. Bumped when the rendering of cached images changes,
 # so files made the old way are never shown again and the next prune removes
 # them (their names no longer parse as a valid key). "u1" = upright: the EXIF
 # orientation is applied (UX-16). "u2" = 320 px thumbnails for high-DPI
-# screens (UX-19); also retires the odd-sized previews of the old per-pixel
-# zoom sizes.
+# screens (UX-19).
 CACHE_FORMAT = "u2"
 
 
@@ -133,53 +131,7 @@ class ThumbnailCache:
         `keep_keys` is the set of cache keys for the photos still present.
         Returns the number of files removed.
         """
-        return _prune_dir(self.cache_dir, keep_keys, _thumb_key_of)
-
-    def clear_cache(self):
-        _clear_dir(self.cache_dir)
-
-
-class PreviewCache:
-    """Disk cache for high-resolution review previews keyed by size."""
-
-    def __init__(self, cache_dir: str):
-        self.cache_dir = cache_dir
-        os.makedirs(cache_dir, exist_ok=True)
-
-    def get_preview_path(self, photo: Photo, display_size: int) -> Optional[str]:
-        path = os.path.join(
-            self.cache_dir, _preview_name(cache_key(photo), display_size)
-        )
-        return path if os.path.isfile(path) else None
-
-    def generate_preview(self, photo: Photo, display_size: int) -> Optional[str]:
-        """Decode and resize an original image into the requested cache entry."""
-        dest = os.path.join(
-            self.cache_dir, _preview_name(cache_key(photo), display_size)
-        )
-        if os.path.isfile(dest):
-            return dest
-        temp_path = f"{dest}.{threading.get_ident()}.tmp"
-        try:
-            image = _open_for_display(photo.filepath, display_size, photo.picture_at)
-            image.save(temp_path, format="JPEG", quality=PREVIEW_QUALITY)
-            os.replace(temp_path, dest)
-            return dest
-        except Exception as error:
-            if os.path.isfile(dest):
-                return dest     # another loader finished the same picture first
-            log.warning("Preview failed for %s: %s", photo.filepath, error)
-            return None
-        finally:
-            if os.path.isfile(temp_path):
-                try:
-                    os.remove(temp_path)
-                except OSError:
-                    pass
-
-    def prune(self, keep_keys: set[str]) -> int:
-        """Delete cached previews (any size) not in the current library."""
-        return _prune_dir(self.cache_dir, keep_keys, _preview_key_of)
+        return _prune_dir(self.cache_dir, keep_keys)
 
     def clear_cache(self):
         _clear_dir(self.cache_dir)
@@ -194,10 +146,6 @@ def _thumb_name(key: str) -> str:
     return f"{key}{_SUFFIX}"
 
 
-def _preview_name(key: str, display_size: int) -> str:
-    return f"{key}_{display_size}{_SUFFIX}"
-
-
 def _thumb_key_of(filename: str) -> Optional[str]:
     """Key for a thumbnail file: '<key>.<format>.jpg' -> '<key>'.
 
@@ -209,22 +157,7 @@ def _thumb_key_of(filename: str) -> Optional[str]:
     return filename[: -len(_SUFFIX)]
 
 
-def _preview_key_of(filename: str) -> Optional[str]:
-    """Key for a preview file: '<key>_<size>.<format>.jpg' -> '<key>'.
-
-    Cache keys (sha256 / 12-hex id) never contain '_', so splitting on the
-    last underscore recovers the key regardless of the size suffix. Older
-    formats return None and are pruned.
-    """
-    if not filename.endswith(_SUFFIX):
-        return None
-    stem = filename[: -len(_SUFFIX)]
-    if "_" not in stem:
-        return None
-    return stem.rsplit("_", 1)[0]
-
-
-def _prune_dir(cache_dir: str, keep_keys: set[str], key_of) -> int:
+def _prune_dir(cache_dir: str, keep_keys: set[str]) -> int:
     removed = 0
     try:
         entries = os.listdir(cache_dir)
@@ -234,7 +167,7 @@ def _prune_dir(cache_dir: str, keep_keys: set[str], key_of) -> int:
         fp = os.path.join(cache_dir, name)
         if not os.path.isfile(fp):
             continue
-        key = key_of(name)
+        key = _thumb_key_of(name)
         # Unrecognized names (e.g. leftover .tmp) and stale keys are removed.
         if key is not None and key in keep_keys:
             continue
@@ -279,21 +212,29 @@ def _dir_bytes(cache_dir: str) -> int:
 
 
 def image_cache_bytes(source_folder: str) -> int:
-    """Total on-disk size of the thumbnail + preview caches for a folder."""
-    from app.util.paths import get_thumb_dir, get_preview_dir
-    return _dir_bytes(get_thumb_dir(source_folder)) + \
-        _dir_bytes(get_preview_dir(source_folder))
+    """On-disk size of the thumbnail cache for a folder."""
+    return _dir_bytes(get_thumb_dir(source_folder))
+
+
+def remove_old_previews(source_folder: str) -> None:
+    """Large previews were kept here for a screen that is gone (UX-33)."""
+    folder = os.path.join(source_folder, PHOTOBRAIN_DIR, "previews")
+    if not os.path.isdir(folder):
+        return
+    _clear_dir(folder)
+    try:
+        os.rmdir(folder)
+    except OSError:
+        log.warning("Could not remove %s", folder)
 
 
 def clear_image_caches(source_folder: str) -> int:
-    """Delete all cached thumbnails and previews for a folder.
+    """Delete all cached thumbnails for a folder.
 
     Leaves the session database and apply logs intact — only the
-    regenerable image caches are removed. Returns the bytes freed.
+    regenerable pictures are removed. Returns the bytes freed.
     """
-    from app.util.paths import get_thumb_dir, get_preview_dir
     freed = image_cache_bytes(source_folder)
     _clear_dir(get_thumb_dir(source_folder))
-    _clear_dir(get_preview_dir(source_folder))
     log.info("Cleared %d bytes of image cache for %s", freed, source_folder)
     return freed

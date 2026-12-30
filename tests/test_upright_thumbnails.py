@@ -8,7 +8,7 @@ import unittest
 from PIL import Image
 
 from app.core.models import Photo
-from app.core.thumbnails import PreviewCache, ThumbnailCache
+from app.core.thumbnails import ThumbnailCache
 
 
 def _phone_portrait(folder, name="portrait.jpg"):
@@ -37,13 +37,6 @@ class UprightCacheTests(unittest.TestCase):
                 self.assertLess(w, h)                    # portrait, not landscape
                 r, g, b = im.convert("RGB").getpixel((w // 2, 5))
                 self.assertGreater(b, r)                 # blue band is at the top
-
-    def test_preview_of_phone_portrait_is_upright(self):
-        with tempfile.TemporaryDirectory() as d:
-            cache = PreviewCache(os.path.join(d, "previews"))
-            out = cache.generate_preview(_photo(_phone_portrait(d)), 200)
-            with Image.open(out) as im:
-                self.assertEqual((150, 200), im.size)
 
     def test_old_sideways_files_are_ignored_and_pruned(self):
         with tempfile.TemporaryDirectory() as d:

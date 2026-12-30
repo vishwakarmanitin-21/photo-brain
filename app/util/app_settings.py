@@ -1,7 +1,7 @@
 """Persistent application preferences (UX-13).
 
 A thin, typed wrapper over QSettings so window geometry, scan defaults, and
-review preferences survive across launches instead of resetting every time.
+choices survive across launches instead of resetting every time.
 QSettings resolves to the registry on Windows using the org/app names set in
 app.main, so no file path handling is needed here.
 """
@@ -34,13 +34,9 @@ def _to_float(value, default: float) -> float:
 class AppSettings:
     # Keys
     K_GEOMETRY = "window/geometry"
-    K_THRESHOLD = "scan/threshold"
-    K_KEEP = "scan/keep_per_cluster"
     K_EVENT_GAP = "scan/event_gap_hours"
     K_FACES = "scan/face_detection"
     K_FACE_CONF = "scan/face_min_confidence"
-    K_ZOOM = "review/zoom"
-    K_HIDE_SINGLETONS = "review/hide_singletons"
     K_AMOUNT = "final_check/amount"
     K_COUNT = "final_check/count"
     K_COUNT_SESSION = "final_check/count_session"
@@ -70,12 +66,6 @@ class AppSettings:
         return self._s.value(self.K_GEOMETRY)
 
     # ── Scan defaults ──
-    def threshold(self, default: int) -> int:
-        return _to_int(self._s.value(self.K_THRESHOLD), default)
-
-    def keep_per_cluster(self, default: int) -> int:
-        return _to_int(self._s.value(self.K_KEEP), default)
-
     def event_gap_hours(self, default: float) -> float:
         return _to_float(self._s.value(self.K_EVENT_GAP), default)
 
@@ -85,11 +75,7 @@ class AppSettings:
     def face_min_confidence(self, default: float) -> float:
         return _to_float(self._s.value(self.K_FACE_CONF), default)
 
-    def save_scan_defaults(self, threshold: int, keep: int,
-                           event_gap: float, faces: bool,
-                           face_min_confidence: float = 0.5) -> None:
-        self._s.setValue(self.K_THRESHOLD, int(threshold))
-        self._s.setValue(self.K_KEEP, int(keep))
+    def save_scan_defaults(self, event_gap: float, faces: bool, face_min_confidence: float = 0.5) -> None:
         self._s.setValue(self.K_EVENT_GAP, float(event_gap))
         self._s.setValue(self.K_FACES, bool(faces))
         self._s.setValue(self.K_FACE_CONF, float(face_min_confidence))
@@ -150,16 +136,3 @@ class AppSettings:
     def save_copying(self, arrange: str, target: str) -> None:
         self._s.setValue(self.K_COPY_ARRANGE, arrange)
         self._s.setValue(self.K_COPY_TARGET, target)
-
-    # ── Review preferences ──
-    def zoom(self, default: int) -> int:
-        return _to_int(self._s.value(self.K_ZOOM), default)
-
-    def save_zoom(self, value: int) -> None:
-        self._s.setValue(self.K_ZOOM, int(value))
-
-    def hide_singletons(self, default: bool) -> bool:
-        return _to_bool(self._s.value(self.K_HIDE_SINGLETONS), default)
-
-    def save_hide_singletons(self, value: bool) -> None:
-        self._s.setValue(self.K_HIDE_SINGLETONS, bool(value))

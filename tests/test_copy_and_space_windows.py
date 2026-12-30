@@ -97,18 +97,11 @@ class FreeSpaceTests(_Windows):
 
 class ArrangeAndStopTests(_Windows):
     def test_the_sort_question_remembers_and_returns_the_arrangement(self):
-        dialog = ApplyConfirmDialog(2, 1, 0, 0, arrange=Arrange.ORIGINAL)
+        dialog = ApplyConfirmDialog(2, 1, 0, arrange=Arrange.ORIGINAL)
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(Arrange.ORIGINAL, dialog.arrange())
         dialog._arrange.setCurrentIndex(1)
         self.assertEqual(Arrange.EVENTS, dialog.arrange())
-
-    def test_deleting_on_a_drive_without_a_bin_is_said(self):
-        with patch("app.ui.dialogs.recycle_bin_room", return_value=0):
-            dialog = ApplyConfirmDialog(0, 0, 2, 0, source_folder="E:/x")
-        self.addCleanup(dialog.deleteLater)
-        self.assertTrue(any("deletes these photos for good" in getattr(w, "text", lambda: "")() for w in
-                            (dialog.layout().itemAt(i).widget() for i in range(dialog.layout().count())) if w))
 
     def test_stop_ends_the_work_at_its_next_step(self):
         steps = []

@@ -9,11 +9,11 @@ from PySide6.QtWidgets import QApplication
 
 from app.core.models import Photo
 from app.core.thumbnails import (
-    ThumbnailCache, PreviewCache, image_cache_bytes, clear_image_caches,
+    ThumbnailCache, image_cache_bytes, clear_image_caches,
 )
 from app.core.session_store import SessionStore
 from app.ui.dialogs import SettingsDialog, _format_bytes
-from app.util.paths import get_thumb_dir, get_preview_dir, get_db_path
+from app.util.paths import get_thumb_dir, get_db_path
 
 
 def _seed_caches(folder: str):
@@ -22,7 +22,6 @@ def _seed_caches(folder: str):
     photo = Photo(id="i1", filepath=src, filename="a.jpg", file_size=1,
                   sha256="SHA_A")
     ThumbnailCache(get_thumb_dir(folder)).generate_thumbnail(photo)
-    PreviewCache(get_preview_dir(folder)).generate_preview(photo, 400)
     return photo
 
 

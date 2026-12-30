@@ -14,7 +14,6 @@ from app.core.auto_shortlist import Amount
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.dialogs import run_with_progress
 from app.ui.final_check_view import ASIDE, KEEPING, SHOTS, FinalCheckView
-from app.ui.review_view import ReviewView
 
 START = datetime(2026, 11, 30, 10, 0, 0)
 LOOK_A, LOOK_A2 = "ff00ff00ff00ff00", "ff00ff00ff00ffff"    # alike, not identical
@@ -178,12 +177,6 @@ class WindowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-
-    def test_detailed_review_fits_a_small_laptop(self):
-        # UX-22: its button rows used to force the window to 1,750 pixels or more.
-        view = ReviewView()
-        self.addCleanup(view.deleteLater)
-        self.assertLessEqual(view.minimumSizeHint().width(), 1000)
 
     def test_background_work_returns_its_result_and_its_error(self):
         steps = []
