@@ -173,7 +173,7 @@ class SettingsDialog(QDialog):
 
         # Advanced: the raw pHash threshold, hidden by default.
         self._advanced_check = QCheckBox("Set the exact limit")
-        self._advanced_check.setStyleSheet("font-size: 11px; color: #555;")
+        theme.style_check(self._advanced_check)
         group_layout.addWidget(self._advanced_check)
 
         self._advanced_box = QWidget()
@@ -185,7 +185,7 @@ class SettingsDialog(QDialog):
         self._threshold_spin.setToolTip("Lower: photos must be more alike")
         adv_form.addRow("Largest difference:", self._threshold_spin)
         adv_hint = QLabel("From 1 (nearly identical) to 30 (loosely alike).")
-        adv_hint.setStyleSheet("font-size: 10px; color: #888;")
+        theme.style_text(adv_hint, theme.SMALL_PT, soft=True)
         adv_form.addRow("", adv_hint)
         self._advanced_box.setVisible(False)
         group_layout.addWidget(self._advanced_box)
@@ -214,7 +214,7 @@ class SettingsDialog(QDialog):
         event_form.addRow("New event after:", self._event_gap_spin)
 
         event_hint = QLabel("Without a photo for this long, the next one starts a new event.")
-        event_hint.setStyleSheet("font-size: 10px; color: #888;")
+        theme.style_text(event_hint, theme.SMALL_PT, soft=True)
         event_form.addRow("", event_hint)
 
         event_group.setLayout(event_form)
@@ -225,6 +225,7 @@ class SettingsDialog(QDialog):
         detect_form = QFormLayout()
 
         self._face_checkbox = QCheckBox("Look for faces")
+        theme.style_check(self._face_checkbox)
         self._face_checkbox.setChecked(face_detection_enabled)
         self._face_checkbox.setToolTip(
             "Judge focus, open eyes and smiles on the people in each photo. Off is faster."
@@ -251,7 +252,7 @@ class SettingsDialog(QDialog):
         storage_group = QGroupBox("Storage")
         storage_layout = QVBoxLayout()
         self._cache_label = QLabel()
-        self._cache_label.setStyleSheet("font-size: 11px; color: #666;")
+        theme.style_text(self._cache_label, theme.SMALL_PT, soft=True)
         storage_layout.addWidget(self._cache_label)
         self._clear_cache_btn = QPushButton("Clear small previews")
         self._clear_cache_btn.setToolTip(
@@ -439,7 +440,7 @@ class ShortcutsHelpDialog(QDialog):
             key_label = QLabel(keys)
             key_label.setStyleSheet(
                 "font-family: Consolas, monospace; font-weight: bold; "
-                "background: #eee; padding: 2px 6px; border-radius: 3px;")
+                "background: palette(base); color: palette(text); padding: 2px 6px; border-radius: 3px;")
             grid.addRow(key_label, QLabel(description))
         layout.addLayout(grid)
 
@@ -470,7 +471,7 @@ class UndoResultDialog(QDialog):
             skip_label = QLabel(
                 f"  {skipped} files could not be restored (missing or conflicts)"
             )
-            skip_label.setStyleSheet("color: #FF9800;")
+            theme.style_text(skip_label, bold=True)
             layout.addWidget(skip_label)
 
         layout.addSpacing(10)

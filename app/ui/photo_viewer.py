@@ -23,10 +23,6 @@ from app.ui.face_marks import face_marks
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import WHEEL_STEP, ZoomPanView
 
-_VERDICT_COLOR = {
-    Verdict.KEEP: "#4CAF50", Verdict.ARCHIVE: "#FF9800",
-    Verdict.DELETE: "#F44336", Verdict.REVIEW: "#9E9E9E",
-}
 _KEY_VERDICT = {
     Qt.Key_K: Verdict.KEEP, Qt.Key_A: Verdict.ARCHIVE, Qt.Key_D: Verdict.DELETE,
     Qt.Key_Delete: Verdict.DELETE, Qt.Key_R: Verdict.REVIEW,
@@ -112,7 +108,7 @@ class PhotoViewer(QDialog):
         self._body.addWidget(self._view)
         layout.addWidget(self._body, 1)
         self._help = QLabel()
-        self._help.setStyleSheet("color: gray; font-size: 11px;")
+        theme.style_text(self._help, theme.SMALL_PT, soft=True)
         layout.addWidget(self._help)
 
         screen = (parent.screen() if parent is not None else None)
@@ -243,10 +239,12 @@ class PhotoViewer(QDialog):
         who = ", ".join(dict.fromkeys(self._names_for(photo).values()))
         self._title.setText("   ·   ".join(text for text in (
             f"{self._index + 1} of {len(self._photos)}", photo.filename, about, who) if text))
-        color = _VERDICT_COLOR[photo.verdict]
+        color = theme.verdict_ink(photo.verdict)
         reason = self._reason_for(photo)
         self._verdict.setText(theme.VERDICT_LABEL[photo.verdict] + (f": {reason}" if reason else ""))
         self._verdict.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {color};")
+        self._view.setAccessibleName(f"{self._title.text()}. {self._verdict.text()}")
+        theme.announce(self, self._view.accessibleName())
         self._update_zoom_label()
 
     def _update_zoom_label(self):

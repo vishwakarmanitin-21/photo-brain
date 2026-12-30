@@ -2,14 +2,18 @@
 
 Everything is derived from the system palette, so light, dark and high-contrast
 Windows themes all work. The verdict colours carry white text at 4.5:1 or better.
+No screen names a colour of its own: tests/test_readable_ux30.py measures them all.
 """
+import ctypes
+import sys
 from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QPushButton, QWidget
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QPalette
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QProgressBar, QPushButton, QRadioButton, QWidget
 
 from app.core.models import Verdict
+from app.util.paths import asset
 
 ACCENT = "#1F6FEB"
 ACCENT_HOVER = "#1A5FCC"
@@ -19,6 +23,12 @@ VERDICT_COLOR = {
     Verdict.ARCHIVE: "#A84B00",
     Verdict.DELETE: "#C62828",
     Verdict.REVIEW: "#5F6368",
+}
+_VERDICT_ON_DARK = {
+    Verdict.KEEP: "#81C784",
+    Verdict.ARCHIVE: "#FFB74D",
+    Verdict.DELETE: "#FF8A80",
+    Verdict.REVIEW: "#BDBDBD",
 }
 VERDICT_LABEL = {
     Verdict.KEEP: "Keep",
@@ -30,10 +40,49 @@ VERDICT_LABEL = {
 TITLE_PT, HEADING_PT, BODY_PT, SMALL_PT = 20, 12, 10, 9
 
 
+class _HighContrast(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwFlags", ctypes.c_uint), ("lpszDefaultScheme", ctypes.c_void_p)]
+
+
+def high_contrast() -> bool:
+    """Whether the user asked Windows for a contrast theme.
+
+    Asked of Windows: Qt's QStyleHints.accessibility() works once in PySide 6.11 and
+    raises "already deleted" from then on.
+    """
+    if sys.platform != "win32":
+        return False
+    state = _HighContrast(cbSize=ctypes.sizeof(_HighContrast))
+    get_high_contrast, is_on = 0x0042, 0x1
+    return bool(ctypes.windll.user32.SystemParametersInfoW(get_high_contrast, state.cbSize, ctypes.byref(state), 0)
+                and state.dwFlags & is_on)
+
+
+def accent() -> str:
+    """The colour of what is chosen or has the focus: Windows' own in a contrast theme."""
+    return QApplication.palette().color(QPalette.Highlight).name() if high_contrast() else ACCENT
+
+
+def on_accent() -> str:
+    return QApplication.palette().color(QPalette.HighlightedText).name() if high_contrast() else "#FFFFFF"
+
+
+def verdict_ink(verdict: Verdict) -> str:
+    """A verdict's colour for text and frames on the window, light or dark."""
+    dark = QApplication.palette().color(QPalette.Window).lightness() < 128
+    return (_VERDICT_ON_DARK if dark else VERDICT_COLOR)[verdict]
+
+
+def announce(widget: QWidget, text: str) -> None:
+    """Have a screen reader say what changed, if one is running."""
+    if text and QAccessible.isActive():
+        QAccessible.updateAccessibility(QAccessibleAnnouncementEvent(widget, text))
+
+
 def muted(palette: QPalette) -> QColor:
     """Secondary text: softer than the main text, still at least 4.5:1."""
     text, back = palette.color(QPalette.WindowText), palette.color(QPalette.Window)
-    share = 0.70
+    share = 1.0 if high_contrast() else 0.70
     return QColor(*(round(t * share + b * (1 - share)) for t, b in (
         (text.red(), back.red()), (text.green(), back.green()), (text.blue(), back.blue()))))
 
@@ -41,7 +90,7 @@ def muted(palette: QPalette) -> QColor:
 def hairline(palette: QPalette) -> QColor:
     """Colour of thin borders around cards and buttons."""
     text, back = palette.color(QPalette.WindowText), palette.color(QPalette.Window)
-    share = 0.20
+    share = 1.0 if high_contrast() else 0.20
     return QColor(*(round(t * share + b * (1 - share)) for t, b in (
         (text.red(), back.red()), (text.green(), back.green()), (text.blue(), back.blue()))))
 
@@ -53,10 +102,11 @@ def style_text(label: QLabel, size: int = BODY_PT, bold: bool = False, soft: boo
 
 def style_primary(button: QPushButton) -> None:
     """The one main action of a screen."""
+    hover = accent() if high_contrast() else ACCENT_HOVER
     button.setStyleSheet(
-        f"QPushButton {{ background: {ACCENT}; color: white; border: 2px solid {ACCENT}; "
+        f"QPushButton {{ background: {accent()}; color: {on_accent()}; border: 2px solid {accent()}; "
         f"border-radius: 6px; padding: 8px 22px; font-size: {HEADING_PT - 1}pt; font-weight: 600; }}"
-        f"QPushButton:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}"
+        f"QPushButton:hover {{ background: {hover}; border-color: {hover}; }}"
         "QPushButton:focus { border-color: palette(window-text); }"
         "QPushButton:disabled { background: palette(mid); border-color: palette(mid); color: palette(window); }")
 
@@ -66,8 +116,8 @@ def style_secondary(button: QPushButton) -> None:
     button.setStyleSheet(
         f"QPushButton {{ background: palette(base); color: palette(text); border: 1px solid {line}; "
         f"border-radius: 6px; padding: 7px 14px; font-size: {BODY_PT}pt; }}"
-        f"QPushButton:hover {{ border-color: {ACCENT}; }}"
-        f"QPushButton:focus {{ border: 2px solid {ACCENT}; padding: 6px 13px; }}"
+        f"QPushButton:hover {{ border-color: {accent()}; }}"
+        f"QPushButton:focus {{ border: 2px solid {accent()}; padding: 6px 13px; }}"
         f"QPushButton:disabled {{ color: {line}; }}")
 
 
@@ -77,7 +127,7 @@ def style_link(button: QPushButton) -> None:
         f"QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px; "
         f"padding: 7px 8px; color: palette(link); font-size: {BODY_PT}pt; }}"
         "QPushButton:hover { text-decoration: underline; }"
-        f"QPushButton:focus {{ border-color: {ACCENT}; }}"
+        f"QPushButton:focus {{ border-color: {accent()}; }}"
         f"QPushButton:disabled {{ color: {hairline(QApplication.palette()).name()}; }}")
 
 
@@ -88,9 +138,39 @@ def style_choice(button: QPushButton) -> None:
     button.setStyleSheet(
         f"QPushButton {{ background: palette(base); color: palette(text); border: 1px solid {line}; "
         f"border-radius: 6px; padding: 7px 14px; font-size: {BODY_PT}pt; }}"
-        f"QPushButton:hover {{ border-color: {ACCENT}; }}"
-        f"QPushButton:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}"
+        f"QPushButton:hover {{ border-color: {accent()}; }}"
+        f"QPushButton:checked {{ background: {accent()}; border-color: {accent()}; color: {on_accent()}; }}"
         "QPushButton:focus { border: 2px solid palette(window-text); padding: 6px 13px; }")
+
+
+def style_verdict(button: QPushButton, verdict: Verdict) -> None:
+    button.setStyleSheet(f"background-color: {VERDICT_COLOR[verdict]}; color: white; padding: 4px 10px; border-radius: 3px;")
+
+
+def style_check(box: QCheckBox) -> None:
+    """A tick box whose empty box can be seen, too: the usual one all but vanishes on dark."""
+    tick = asset(f"tick_{'light' if QColor(on_accent()).lightness() > 128 else 'dark'}.png").replace("\\", "/")
+    edge = muted(QApplication.palette()).name()
+    box.setStyleSheet(
+        "QCheckBox { spacing: 7px; }"
+        f"QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {edge}; border-radius: 3px; "
+        "background: palette(base); }"
+        f"QCheckBox::indicator:checked {{ background: {accent()}; border-color: {accent()}; image: url({tick}); }}"
+        f"QCheckBox::indicator:focus, QCheckBox::indicator:hover {{ border: 2px solid palette(text); width: 12px; height: 12px; }}"
+        f"QCheckBox::indicator:disabled {{ border-color: {hairline(QApplication.palette()).name()}; }}"
+        "QCheckBox:focus { text-decoration: underline; }")
+
+
+def style_radio(button: QRadioButton) -> None:
+    edge = muted(QApplication.palette()).name()
+    button.setStyleSheet(
+        "QRadioButton { spacing: 7px; }"
+        f"QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {edge}; border-radius: 8px; "
+        "background: palette(base); }"
+        f"QRadioButton::indicator:checked {{ width: 6px; height: 6px; border: 5px solid {accent()}; "
+        f"background: {on_accent()}; }}"
+        f"QRadioButton::indicator:focus {{ border-color: {accent()}; }}"
+        "QRadioButton:focus { text-decoration: underline; }")
 
 
 def style_field(field: QWidget) -> None:
@@ -98,7 +178,7 @@ def style_field(field: QWidget) -> None:
     field.setStyleSheet(
         f"QLineEdit {{ background: palette(base); color: palette(text); border: 1px solid {line}; "
         f"border-radius: 6px; padding: 8px 10px; font-size: {BODY_PT}pt; }}"
-        f"QLineEdit:focus {{ border: 2px solid {ACCENT}; padding: 7px 9px; }}")
+        f"QLineEdit:focus {{ border: 2px solid {accent()}; padding: 7px 9px; }}")
 
 
 def style_tab(button: QPushButton) -> None:
@@ -108,7 +188,7 @@ def style_tab(button: QPushButton) -> None:
         f"QPushButton {{ background: transparent; color: {muted(QApplication.palette()).name()}; border: none; "
         f"border-bottom: 3px solid transparent; padding: 6px 4px; margin-right: 14px; font-size: {HEADING_PT}pt; }}"
         f"QPushButton:hover {{ color: palette(window-text); }}"
-        f"QPushButton:checked {{ color: palette(window-text); border-bottom-color: {ACCENT}; }}"
+        f"QPushButton:checked {{ color: palette(window-text); border-bottom-color: {accent()}; }}"
         "QPushButton:focus { background: palette(midlight); }")
 
 
@@ -116,7 +196,7 @@ def style_progress(bar: QProgressBar) -> None:
     bar.setFixedHeight(10)
     bar.setStyleSheet(
         f"QProgressBar {{ background: {hairline(QApplication.palette()).name()}; border: none; border-radius: 5px; }}"
-        f"QProgressBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}")
+        f"QProgressBar::chunk {{ background: {accent()}; border-radius: 5px; }}")
 
 
 class ThemedWidget(QWidget):

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemD
 
 from app.core.models import Photo, Verdict
 from app.core.video import length_text
-from app.ui.theme import ACCENT, BODY_PT, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, hairline, muted
+from app.ui.theme import BODY_PT, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, accent, hairline, muted
 
 PhotoRole = Qt.UserRole + 1
 
@@ -188,7 +188,7 @@ class PhotoTileDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        painter.setPen(QPen(QColor(ACCENT), 3) if selected else QPen(hairline(palette), 1))
+        painter.setPen(QPen(QColor(accent()), 3) if selected else QPen(hairline(palette), 1))
         painter.setBrush(palette.color(QPalette.Base))
         painter.drawRoundedRect(QRectF(card).adjusted(1, 1, -1, -1), 8, 8)
 

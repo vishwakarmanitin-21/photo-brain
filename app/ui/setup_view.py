@@ -105,7 +105,7 @@ class SetupView(theme.ThemedWidget):
         self._count_label = self.label(soft=True)
         self._count_label.setWordWrap(True)
         layout.addWidget(self._count_label)
-        self._videos_box = self.styled(QCheckBox("Sort the videos too"), lambda box: None)
+        self._videos_box = self.styled(QCheckBox("Sort the videos too"), theme.style_check)
         self._videos_box.setToolTip("Keeps your videos and sets aside copies, accidental ones and those that show nothing")
         self._videos_box.setChecked(True)
         self._videos_box.setVisible(False)

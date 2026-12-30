@@ -23,6 +23,7 @@ from app.core.video import length_text
 from app.ui.dialogs import ShortcutsHelpDialog, run_with_progress
 from app.core.auto_shortlist import Suggestion, explain
 from app.ui.compare_dialog import CompareDialog
+from app.ui import theme
 from app.ui.theme import VERDICT_LABEL
 from app.ui.tile_area import TileArea
 from app.ui.photo_viewer import PhotoViewer
@@ -145,12 +146,10 @@ def screen_pixels(widget, logical: int) -> int:
     screen (125% scaling: 180 pt -> 225 px)."""
     return math.ceil(logical * max(1.0, widget.devicePixelRatioF()))
 
-# Colors
-COLOR_KEEP = "#4CAF50"
-COLOR_ARCHIVE = "#FF9800"
-COLOR_DELETE = "#F44336"
-COLOR_REVIEW = "#9E9E9E"
-COLOR_SELECTED = "#2196F3"
+# Behind white text. For text and frames on the window: theme.verdict_ink().
+COLOR_KEEP = theme.VERDICT_COLOR[Verdict.KEEP]
+COLOR_ARCHIVE = theme.VERDICT_COLOR[Verdict.ARCHIVE]
+COLOR_DELETE = theme.VERDICT_COLOR[Verdict.DELETE]
 
 # Colour-independent verdict badge letters (UX-12, colour-blind accessibility)
 VERDICT_BADGE_LETTER = {
@@ -175,13 +174,6 @@ VERDICT_TINT = {
     Verdict.ARCHIVE: "rgba(255,152,0,0.16)",
     Verdict.DELETE: "rgba(244,67,54,0.18)",
     Verdict.REVIEW: "palette(base)",
-}
-
-VERDICT_COLOR = {
-    Verdict.KEEP: COLOR_KEEP,
-    Verdict.ARCHIVE: COLOR_ARCHIVE,
-    Verdict.DELETE: COLOR_DELETE,
-    Verdict.REVIEW: COLOR_REVIEW,
 }
 
 # Filter constants
@@ -471,8 +463,9 @@ class ThumbnailWidget(QFrame):
             dist_tag = "close" if self.photo.face_distance == FaceDistance.CLOSE else "far"
             face_text += f" ({dist_tag})"
             info_parts.append(face_text)
+        soft = theme.muted(self.palette()).name()
         info_label = QLabel(" | ".join(info_parts))
-        info_label.setStyleSheet("font-size: 9px; color: #888;")
+        info_label.setStyleSheet(f"font-size: 9px; color: {soft};")
         info_label.setAlignment(Qt.AlignCenter)
         # Build tooltip with extra metadata
         tooltip_parts = [
@@ -508,10 +501,10 @@ class ThumbnailWidget(QFrame):
             if (self.photo.head_pose_frontal or 0.0) < EXPR_FRONTAL_MIN:
                 warn.append("look-away")
             cue_text = f"eyes {eyes_pct}% · smile {smile_pct}%"
-            cue_color = "#8a8a8a"
+            cue_color = soft
             if warn:
                 cue_text += "  ·  " + " / ".join(warn)
-                cue_color = COLOR_DELETE  # this face has a problem worth seeing
+                cue_color = theme.verdict_ink(Verdict.DELETE)  # this face has a problem worth seeing
             cue_label = QLabel(cue_text)
             cue_label.setStyleSheet(f"font-size: 9px; color: {cue_color};")
             cue_label.setAlignment(Qt.AlignCenter)
@@ -526,7 +519,7 @@ class ThumbnailWidget(QFrame):
         self._keep_btn.setStyleSheet(
             f"QPushButton {{ font-size: 9px; padding: 1px 6px; "
             f"background-color: {COLOR_KEEP}; color: white; border-radius: 3px; }}"
-            f"QPushButton:hover {{ background-color: #45a049; }}"
+            f"QPushButton:hover {{ background-color: #1B5E20; }}"
         )
         self._keep_btn.setToolTip("Keep (shortcut: K)")
         self._keep_btn.clicked.connect(lambda: self._on_verdict_btn(Verdict.KEEP))
@@ -537,7 +530,7 @@ class ThumbnailWidget(QFrame):
         self._archive_btn.setStyleSheet(
             f"QPushButton {{ font-size: 9px; padding: 1px 6px; "
             f"background-color: {COLOR_ARCHIVE}; color: white; border-radius: 3px; }}"
-            f"QPushButton:hover {{ background-color: #F57C00; }}"
+            f"QPushButton:hover {{ background-color: #8A3D00; }}"
         )
         self._archive_btn.setToolTip("Set aside (shortcut: A)")
         self._archive_btn.clicked.connect(lambda: self._on_verdict_btn(Verdict.ARCHIVE))
@@ -548,7 +541,7 @@ class ThumbnailWidget(QFrame):
         self._delete_btn.setStyleSheet(
             f"QPushButton {{ font-size: 9px; padding: 1px 6px; "
             f"background-color: {COLOR_DELETE}; color: white; border-radius: 3px; }}"
-            f"QPushButton:hover {{ background-color: #d32f2f; }}"
+            f"QPushButton:hover {{ background-color: #B71C1C; }}"
         )
         self._delete_btn.setToolTip("Delete to Recycle Bin (shortcut: D)")
         self._delete_btn.clicked.connect(lambda: self._on_verdict_btn(Verdict.DELETE))
@@ -632,10 +625,11 @@ class ThumbnailWidget(QFrame):
         self.photo.verdict = verdict
         self._update_style()
 
-    def _style_action_button(self, btn, color: str, active: bool):
+    def _style_action_button(self, btn, verdict: Verdict, active: bool):
         """The active verdict button is filled and ringed; the others are quiet
         outlines — so the row both shows the current decision and lets you
         change it in one click."""
+        color, ink = theme.VERDICT_COLOR[verdict], theme.verdict_ink(verdict)
         if active:
             btn.setStyleSheet(
                 f"QPushButton {{ font-size: 9px; padding: 2px 6px; "
@@ -645,14 +639,14 @@ class ThumbnailWidget(QFrame):
         else:
             btn.setStyleSheet(
                 f"QPushButton {{ font-size: 9px; padding: 2px 6px; "
-                f"background-color: transparent; color: {color}; "
-                f"border: 1px solid {color}; border-radius: 3px; }}"
+                f"background-color: transparent; color: {ink}; "
+                f"border: 1px solid {ink}; border-radius: 3px; }}"
                 f"QPushButton:hover {{ background-color: {color}; color: white; }}"
             )
 
     def _update_style(self):
         verdict = self.photo.verdict
-        color = VERDICT_COLOR.get(verdict, COLOR_REVIEW)
+        color, ink = theme.VERDICT_COLOR[verdict], theme.verdict_ink(verdict)
         tint = VERDICT_TINT.get(verdict, "palette(base)")
         decided = verdict != Verdict.REVIEW
 
@@ -662,11 +656,11 @@ class ThumbnailWidget(QFrame):
         # keyboard (K/A/D, arrows) acts on — while the verdict still shows
         # through the card tint and chip.
         if self._selected:
-            border = f"4px solid {COLOR_SELECTED}"
+            border = f"4px solid {theme.accent()}"
         elif decided:
-            border = f"5px solid {color}"
+            border = f"5px solid {ink}"
         else:
-            border = f"3px dashed {COLOR_REVIEW}"
+            border = f"3px dashed {ink}"
         self.setStyleSheet(
             f"ThumbnailWidget {{ border: {border}; border-radius: 6px; "
             f"background-color: {tint}; }}"
@@ -683,9 +677,9 @@ class ThumbnailWidget(QFrame):
             )
         else:
             self._verdict_label.setStyleSheet(
-                f"QLabel {{ background-color: transparent; color: {COLOR_REVIEW}; "
+                f"QLabel {{ background-color: transparent; color: {ink}; "
                 f"font-size: 12px; font-weight: bold; padding: 2px 9px; "
-                f"border: 2px dashed {COLOR_REVIEW}; border-radius: 9px; }}"
+                f"border: 2px dashed {ink}; border-radius: 9px; }}"
             )
 
         # Corner letter badge — colour-independent verdict cue (UX-12), enlarged.
@@ -701,9 +695,9 @@ class ThumbnailWidget(QFrame):
         self._reason_label.setText(explain(self.photo, self._suggestion))
 
         # Action buttons double as a live state display.
-        self._style_action_button(self._keep_btn, COLOR_KEEP, verdict == Verdict.KEEP)
-        self._style_action_button(self._archive_btn, COLOR_ARCHIVE, verdict == Verdict.ARCHIVE)
-        self._style_action_button(self._delete_btn, COLOR_DELETE, verdict == Verdict.DELETE)
+        self._style_action_button(self._keep_btn, Verdict.KEEP, verdict == Verdict.KEEP)
+        self._style_action_button(self._archive_btn, Verdict.ARCHIVE, verdict == Verdict.ARCHIVE)
+        self._style_action_button(self._delete_btn, Verdict.DELETE, verdict == Verdict.DELETE)
 
     def picture(self) -> QPixmap:
         return self._source_pixmap
@@ -842,6 +836,7 @@ class ReviewView(QWidget):
 
         # Smooth zoom slider
         self._zoom_slider = QSlider(Qt.Horizontal)
+        self._zoom_slider.setAccessibleName("Size of the photos")
         self._zoom_slider.setMinimum(MIN_THUMB_SIZE)
         self._zoom_slider.setMaximum(MAX_THUMB_SIZE)
         self._zoom_slider.setValue(BASE_THUMB_SIZE)
@@ -877,11 +872,11 @@ class ReviewView(QWidget):
             "Send just the photos marked for deletion to the Recycle Bin now — "
             "an interim step. Your other decisions stay pending.")
         self._delete_now_btn.setStyleSheet(
-            "QPushButton { background-color: #F44336; color: white; "
+            "QPushButton { background-color: #C62828; color: white; "
             "font-size: 13px; font-weight: bold; padding: 6px 16px; "
             "border-radius: 4px; }"
-            "QPushButton:hover { background-color: #d32f2f; }"
-            "QPushButton:disabled { background-color: #e0a5a1; }"
+            "QPushButton:hover { background-color: #B71C1C; }"
+            "QPushButton:disabled { background-color: palette(mid); color: palette(window); }"
         )
         self._delete_now_btn.setEnabled(False)
         self._delete_now_btn.clicked.connect(self.delete_now_requested.emit)
@@ -892,10 +887,10 @@ class ReviewView(QWidget):
             "Move/keep/delete every decided photo. Shows a summary first — "
             "nothing happens until you confirm.")
         self._apply_btn.setStyleSheet(
-            "QPushButton { background-color: #4CAF50; color: white; "
+            "QPushButton { background-color: #2E7D32; color: white; "
             "font-size: 13px; font-weight: bold; padding: 6px 16px; "
             "border-radius: 4px; }"
-            "QPushButton:hover { background-color: #45a049; }"
+            "QPushButton:hover { background-color: #1B5E20; }"
         )
         self._apply_btn.clicked.connect(self.apply_requested.emit)
         toolbar.addWidget(self._apply_btn)
@@ -907,6 +902,7 @@ class ReviewView(QWidget):
 
         filter_bar.addWidget(QLabel("Faces:"))
         self._face_filter = QComboBox()
+        self._face_filter.setAccessibleName("Show by faces")
         self._face_filter.addItems([
             FACE_FILTER_ALL, FACE_FILTER_CLOSE, FACE_FILTER_FAR,
             FACE_FILTER_ANY_FACES, FACE_FILTER_NO_FACES, FACE_FILTER_GROUP,
@@ -919,6 +915,7 @@ class ReviewView(QWidget):
         # Expression filter (O5) — sort/segregate people photos by likability.
         filter_bar.addWidget(QLabel("Expression:"))
         self._expr_filter = QComboBox()
+        self._expr_filter.setAccessibleName("Show by expression")
         self._expr_filter.addItems(EXPR_FILTER_OPTIONS)
         self._expr_filter.setToolTip(
             "Isolate people photos by expression: everyone smiling / eyes "
@@ -932,6 +929,7 @@ class ReviewView(QWidget):
 
         filter_bar.addWidget(QLabel("Quality:"))
         self._quality_filter = QComboBox()
+        self._quality_filter.setAccessibleName("Show by quality")
         self._quality_filter.addItems([QUALITY_FILTER_ALL, QUALITY_FILTER_LOW])
         self._quality_filter.setToolTip(
             "Low Quality: every photo flagged as junk — blurry, or too dark / "
@@ -946,6 +944,7 @@ class ReviewView(QWidget):
         # Duplicate-type filter (O4).
         filter_bar.addWidget(QLabel("Dups:"))
         self._dup_filter = QComboBox()
+        self._dup_filter.setAccessibleName("Show by copies")
         self._dup_filter.addItems(DUP_FILTER_OPTIONS)
         self._dup_filter.setToolTip(
             "Show only exact (byte-identical) duplicates, near-duplicates, or "
@@ -959,6 +958,7 @@ class ReviewView(QWidget):
         # Hide single auto-keep photos — they need no decision and clutter
         # the list of real duplicate groups. (UX-08)
         self._hide_singletons = QCheckBox("Hide single photos")
+        theme.style_check(self._hide_singletons)
         self._hide_singletons.setChecked(True)
         self._hide_singletons.setToolTip(
             "Hide one-photo groups that are already set to Keep — there's "
@@ -969,6 +969,7 @@ class ReviewView(QWidget):
 
         filter_bar.addWidget(QLabel("Event:"))
         self._event_filter = QComboBox()
+        self._event_filter.setAccessibleName("Show an event")
         self._event_filter.addItem(EVENT_FILTER_ALL)
         self._event_filter.currentTextChanged.connect(self._apply_filters)
         self._event_filter.setMinimumWidth(200)
@@ -978,6 +979,7 @@ class ReviewView(QWidget):
         # Filename search (FEAT-05).
         filter_bar.addWidget(QLabel("Search:"))
         self._search_box = QLineEdit()
+        self._search_box.setAccessibleName("Search by file name")
         self._search_box.setPlaceholderText("filename…")
         self._search_box.setClearButtonEnabled(True)
         self._search_box.setMaximumWidth(160)
@@ -993,6 +995,7 @@ class ReviewView(QWidget):
         # Sort within the selected group (FEAT-05).
         filter_bar.addWidget(QLabel("Sort:"))
         self._sort_combo = QComboBox()
+        self._sort_combo.setAccessibleName("Sort by")
         self._sort_combo.addItems(SORT_OPTIONS)
         self._sort_combo.currentTextChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self._sort_combo)
@@ -1001,6 +1004,7 @@ class ReviewView(QWidget):
         # View scope (O1): one group at a time, or the whole batch ranked.
         filter_bar.addWidget(QLabel("View:"))
         self._view_combo = QComboBox()
+        self._view_combo.setAccessibleName("Groups or all photos")
         self._view_combo.addItems(VIEW_OPTIONS)
         self._view_combo.setToolTip(
             "Groups: review one similar/duplicate group at a time.\n"
@@ -1021,12 +1025,12 @@ class ReviewView(QWidget):
         # "Preparing thumbnails… N of M" while the background worker runs;
         # empty (zero width) otherwise (PERF-08).
         self._thumb_status = QLabel("")
-        self._thumb_status.setStyleSheet("font-size: 11px; color: gray;")
+        theme.style_text(self._thumb_status, theme.SMALL_PT, soft=True)
         filter_bar.addWidget(self._thumb_status)
 
 
         self._filter_status = QLabel("")
-        self._filter_status.setStyleSheet("font-size: 11px; color: #888;")
+        theme.style_text(self._filter_status, theme.SMALL_PT, soft=True)
         filter_bar.addWidget(self._filter_status)
 
         layout.addLayout(filter_bar)
@@ -1036,6 +1040,7 @@ class ReviewView(QWidget):
 
         # Left: Cluster list
         self._cluster_list = QListWidget()
+        self._cluster_list.setAccessibleName("Groups of photos")
         self._cluster_list.setMinimumWidth(200)
         self._cluster_list.setMaximumWidth(280)
         self._cluster_list.currentRowChanged.connect(self._on_cluster_selected)
@@ -1103,7 +1108,7 @@ class ReviewView(QWidget):
         self._btn_keep_all.setStyleSheet(
             f"QPushButton {{ background-color: {COLOR_KEEP}; color: white; "
             f"padding: 4px 12px; border-radius: 3px; font-weight: bold; }}"
-            f"QPushButton:hover {{ background-color: #45a049; }}"
+            f"QPushButton:hover {{ background-color: #1B5E20; }}"
         )
         self._btn_keep_all.clicked.connect(self._keep_all)
         actions.addWidget(self._btn_keep_all)
@@ -1112,7 +1117,7 @@ class ReviewView(QWidget):
         self._btn_archive_all.setStyleSheet(
             f"QPushButton {{ background-color: {COLOR_ARCHIVE}; color: white; "
             f"padding: 4px 12px; border-radius: 3px; font-weight: bold; }}"
-            f"QPushButton:hover {{ background-color: #F57C00; }}"
+            f"QPushButton:hover {{ background-color: #8A3D00; }}"
         )
         self._btn_archive_all.clicked.connect(self._archive_all)
         actions.addWidget(self._btn_archive_all)
@@ -1121,7 +1126,7 @@ class ReviewView(QWidget):
         self._btn_delete_all.setStyleSheet(
             f"QPushButton {{ background-color: {COLOR_DELETE}; color: white; "
             f"padding: 4px 12px; border-radius: 3px; font-weight: bold; }}"
-            f"QPushButton:hover {{ background-color: #d32f2f; }}"
+            f"QPushButton:hover {{ background-color: #B71C1C; }}"
         )
         self._btn_delete_all.clicked.connect(self._delete_all)
         actions.addWidget(self._btn_delete_all)
@@ -1175,9 +1180,9 @@ class ReviewView(QWidget):
         self._btn_apply_cluster = QPushButton("Apply Cluster")
         self._btn_apply_cluster.setToolTip("Apply changes for this cluster only (move/delete files)")
         self._btn_apply_cluster.setStyleSheet(
-            "QPushButton { background-color: #2196F3; color: white; "
+            "QPushButton { background-color: #1F6FEB; color: white; "
             "padding: 4px 12px; border-radius: 3px; font-weight: bold; }"
-            "QPushButton:hover { background-color: #1976D2; }"
+            "QPushButton:hover { background-color: #1A5FCC; }"
         )
         self._btn_apply_cluster.clicked.connect(self._apply_cluster)
         actions.addWidget(self._btn_apply_cluster)
@@ -1203,25 +1208,25 @@ class ReviewView(QWidget):
         status_row.addStretch()
 
         self._keep_label = QLabel("0 KEEP")
-        self._keep_label.setStyleSheet(f"color: {COLOR_KEEP}; font-weight: bold;")
+        self._keep_label.setStyleSheet(f"color: {theme.verdict_ink(Verdict.KEEP)}; font-weight: bold;")
         status_row.addWidget(self._keep_label)
 
         status_row.addWidget(QLabel("|"))
 
         self._archive_label = QLabel("0 SET ASIDE")
-        self._archive_label.setStyleSheet(f"color: {COLOR_ARCHIVE}; font-weight: bold;")
+        self._archive_label.setStyleSheet(f"color: {theme.verdict_ink(Verdict.ARCHIVE)}; font-weight: bold;")
         status_row.addWidget(self._archive_label)
 
         status_row.addWidget(QLabel("|"))
 
         self._delete_label = QLabel("0 DELETE")
-        self._delete_label.setStyleSheet(f"color: {COLOR_DELETE}; font-weight: bold;")
+        self._delete_label.setStyleSheet(f"color: {theme.verdict_ink(Verdict.DELETE)}; font-weight: bold;")
         status_row.addWidget(self._delete_label)
 
         status_row.addWidget(QLabel("|"))
 
         self._review_label = QLabel("0 REVIEW")
-        self._review_label.setStyleSheet(f"color: {COLOR_REVIEW}; font-weight: bold;")
+        self._review_label.setStyleSheet(f"color: {theme.verdict_ink(Verdict.REVIEW)}; font-weight: bold;")
         status_row.addWidget(self._review_label)
 
         layout.addLayout(status_row)
@@ -2040,12 +2045,11 @@ class ReviewView(QWidget):
         if multi:
             self._selection_count_label.setText(f"{n} photos selected —")
             self._selection_count_label.setStyleSheet(
-                f"font-size: 12px; font-weight: bold; color: {COLOR_SELECTED};")
+                "font-size: 12px; font-weight: bold;")
         else:
             self._selection_count_label.setText(
                 "Ctrl+click selects several photos to decide together. Press ? for all shortcuts.")
-            self._selection_count_label.setStyleSheet(
-                "font-size: 12px; color: #888;")
+            theme.style_text(self._selection_count_label, theme.SMALL_PT, soft=True)
 
     def _clear_selection(self):
         self._selected_ids = set()

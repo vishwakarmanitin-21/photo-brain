@@ -11,13 +11,12 @@ from PySide6.QtWidgets import QGridLayout, QLabel, QScrollArea, QWidget
 
 from app.core.auto_shortlist import find_face_problem
 from app.core.face_columns import face_columns
-from app.core.models import Face, Photo
+from app.core.models import Face, Photo, Verdict
 from app.ui import theme
 from app.ui.image_loading import load_full_image
 
 _FACE_PX = 104
 _AROUND = 0.45      # of a face's size, shown on each side of it
-_FINE, _PROBLEM = "#2E7D32", "#C62828"
 
 
 class _FaceTile(QWidget):
@@ -37,11 +36,18 @@ class _FaceTile(QWidget):
         self.setToolTip(f"{words}. Click to see this face large in every shot." if face else words)
         if face:
             self.setCursor(Qt.PointingHandCursor)
+            self.setFocusPolicy(Qt.TabFocus)
 
     def show_picture(self, cut: QImage) -> None:
         self._picture = QPixmap.fromImage(cut)
         self._picture.setDevicePixelRatio(self.devicePixelRatioF())
         self.update()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.clicked.emit()
+        else:
+            super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
         if self.face is not None and event.button() == Qt.LeftButton:
@@ -57,9 +63,12 @@ class _FaceTile(QWidget):
             place = QRect(0, 0, size.width(), size.height())
             place.moveCenter(frame.center())
             painter.drawPixmap(place, self._picture)
-        color = QColor(_PROBLEM if self.face and self._problem else _FINE) if self.face else theme.hairline(self.palette())
+        color = QColor(theme.verdict_ink(Verdict.DELETE if self._problem else Verdict.KEEP)) if self.face else theme.hairline(self.palette())
         painter.setPen(QPen(color, 3 if self.face else 1, Qt.SolidLine if self.face else Qt.DashLine))
         painter.drawRect(frame.adjusted(1, 1, -2, -2))
+        if self.hasFocus():
+            painter.setPen(QPen(self.palette().color(QPalette.WindowText), 2, Qt.DotLine))
+            painter.drawRect(frame.adjusted(5, 5, -6, -6))
         if self._problem:
             painter.setPen(self.palette().color(QPalette.WindowText) if self.face else soft)
             below = QRect(0, _FACE_PX + 2, _FACE_PX, self.height() - _FACE_PX - 2)

@@ -66,7 +66,7 @@ class NameCard(QFrame):
         super().__init__(parent)
         self.person: Person | None = None
         self.setObjectName("nameCard")
-        self.setStyleSheet(f"#nameCard {{ background: palette(base); border: 2px solid {theme.ACCENT}; border-radius: 10px; }}")
+        self.setStyleSheet(f"#nameCard {{ background: palette(base); border: 2px solid {theme.accent()}; border-radius: 10px; }}")
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 12, 14, 12)
         row.setSpacing(18)

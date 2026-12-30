@@ -165,6 +165,7 @@ class ScanView(theme.ThemedWidget):
         self._phase_index = self._phases.index(phase)
         self._phase_fraction = 0.0
         self._phase_label.setText(f"Step {self._phase_index + 1} of {len(self._phases)}: {phase}")
+        theme.announce(self, self._phase_label.text())
         self._progress.setValue(int(self.share_done() * 100))
 
     def _tick(self):

@@ -60,6 +60,7 @@ class CopyDialog(QDialog):
         self._group_boxes: dict[Group, QCheckBox] = {}
         for group in Group:
             box = QCheckBox()
+            theme.style_check(box)
             box.setChecked(only_family or group == Group.BEST)
             box.toggled.connect(self._refresh)
             self._group_boxes[group] = box
@@ -72,6 +73,7 @@ class CopyDialog(QDialog):
         self._arrange_buttons: dict[Arrange, QRadioButton] = {}
         for choice, text in ARRANGE_TEXT.items():
             button = QRadioButton(text)
+            theme.style_radio(button)
             button.setChecked(choice == arrange)
             self._arrange_group.addButton(button)
             self._arrange_buttons[choice] = button

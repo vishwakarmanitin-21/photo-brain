@@ -1,6 +1,7 @@
 """Path utilities for PhotoBrain."""
 import errno
 import os
+import sys
 import shutil
 
 PHOTOBRAIN_DIR = ".photobrain"
@@ -28,6 +29,12 @@ SUPPORTED_EXTENSIONS = frozenset({
 VIDEO_EXTENSIONS = frozenset({
     ".mp4", ".mov", ".m4v", ".3gp", ".mts", ".m2ts", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg", ".webm",
 })
+
+
+def asset(name: str) -> str:
+    """A file that comes with the app, also when it runs as PhotoBrain.exe."""
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(base, "assets", name)
 
 
 def is_video(path: str) -> bool:

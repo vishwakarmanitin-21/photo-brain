@@ -51,13 +51,6 @@ class _LoadTask(QRunnable):
         except RuntimeError:
             pass  # the dialog closed before this decode finished — nothing to update
 
-_VERDICT_COLOR = {
-    Verdict.KEEP: "#4CAF50",
-    Verdict.ARCHIVE: "#FF9800",
-    Verdict.DELETE: "#F44336",
-    Verdict.REVIEW: "#9E9E9E",
-}
-
 
 def _fmt_size(n: float) -> str:
     n = n or 0
@@ -89,12 +82,13 @@ class _PhotoPanel(QFrame):
         # other photos by the dialog (FEAT-07).
         self._image = ZoomPanView()
         self._image.setFixedSize(image_px, image_px)
+        self._image.setAccessibleName(photo.filename)
         layout.addWidget(self._image)
 
         star = "★ Best  " if is_best else ""
         head = QLabel(f"{star}{photo.filename}")
         head.setStyleSheet("font-weight: bold;" + (
-            " color: #4CAF50;" if is_best else ""))
+            f" color: {theme.verdict_ink(Verdict.KEEP)};" if is_best else ""))
         head.setAlignment(Qt.AlignCenter)
         layout.addWidget(head)
 
@@ -110,7 +104,7 @@ class _PhotoPanel(QFrame):
             stats.append(f"{photo.face_count} face"
                          + ("s" if photo.face_count > 1 else ""))
         info = QLabel("  ·  ".join(stats))
-        info.setStyleSheet("font-size: 11px; color: #666;")
+        theme.style_text(info, theme.SMALL_PT, soft=True)
         info.setAlignment(Qt.AlignCenter)
         layout.addWidget(info)
 
@@ -124,13 +118,14 @@ class _PhotoPanel(QFrame):
                 f"natural {round(photo.expression_naturalness * 100)}%  ·  "
                 f"facing {round(photo.head_pose_frontal * 100)}%"
             )
-            people.setStyleSheet("font-size: 11px; color: #8a8a8a;")
+            theme.style_text(people, theme.SMALL_PT, soft=True)
             people.setAlignment(Qt.AlignCenter)
             layout.addWidget(people)
 
         self._only_btn = QPushButton("Keep only this one")
         self._only_btn.setToolTip("Keeps this shot and sets the others shown here aside")
         theme.style_primary(self._only_btn)
+        self._only_btn.setAccessibleName(f"Keep only {photo.filename}")
         self._only_btn.setAutoDefault(False)
         self._only_btn.clicked.connect(self.only_this_requested.emit)
         layout.addWidget(self._only_btn)
@@ -141,9 +136,8 @@ class _PhotoPanel(QFrame):
                                ("Delete", Verdict.DELETE)]:
             btn = QPushButton(label)
             btn.setAutoDefault(False)
-            btn.setStyleSheet(
-                f"background-color: {_VERDICT_COLOR[verdict]}; color: white; "
-                "padding: 4px 10px; border-radius: 3px;")
+            btn.setAccessibleName(f"{label}: {photo.filename}")
+            theme.style_verdict(btn, verdict)
             btn.clicked.connect(lambda _=False, v=verdict: self._set(v))
             btn_row.addWidget(btn)
         layout.addLayout(btn_row)
@@ -174,9 +168,10 @@ class _PhotoPanel(QFrame):
         self.photo.verdict = verdict
         self.photo.user_override = True
         self._refresh()
+        theme.announce(self, f"{self.photo.filename}: {theme.VERDICT_LABEL[verdict]}")
 
     def _refresh(self):
-        color = _VERDICT_COLOR[self.photo.verdict]
+        color = theme.verdict_ink(self.photo.verdict)
         self._verdict_label.setText(theme.VERDICT_LABEL[self.photo.verdict])
         self._verdict_label.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {color};")
@@ -221,11 +216,11 @@ class CompareDialog(QDialog):
             "Pick the keeper with “Keep only this one”, or set each photo, then close. "
             "Ctrl+Z afterwards undoes it. Wheel to zoom, drag to pan, "
             "double-click for 100% — every photo follows, so you compare the same spot.")
-        header.setStyleSheet("color: #555;")
+        theme.style_text(header, soft=True)
         layout.addWidget(header)
         if note:
             notice = QLabel(note)
-            notice.setStyleSheet("color: #b45309;")
+            theme.style_text(notice, bold=True)
             layout.addWidget(notice)
 
         scroll = QScrollArea()
@@ -265,10 +260,12 @@ class CompareDialog(QDialog):
         buttons.rejected.connect(self.accept)
         buttons.accepted.connect(self.accept)
         self._faces_check = QCheckBox("Show the faces PhotoBrain found")
+        theme.style_check(self._faces_check)
         self._faces_check.setToolTip("Green: fine. Red: a problem, named under the box. Gray: a passer-by.")
         self._faces_check.setVisible(any(p.faces for p in photos))
         self._faces_check.toggled.connect(self._show_faces)
         self._strip_check = QCheckBox("Show everybody's face")
+        theme.style_check(self._strip_check)
         self._strip_check.setToolTip("Each person's face enlarged, shot under shot. Click one to see it large in every photo.")
         self._strip_check.setVisible(self._strip.people > 0)
         self._strip_check.setChecked(show_strip)

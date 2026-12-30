@@ -94,6 +94,7 @@ class PersonTile(QAbstractButton):
     def set_name(self, name: str) -> None:
         self._name = name
         self._rename_btn.setVisible(bool(name))
+        self._rename_btn.setAccessibleName(f"Rename {name}")
         self.setAccessibleName(f"{name or 'Person'} in {self._caption}")
         self.update()
 
@@ -106,7 +107,7 @@ class PersonTile(QAbstractButton):
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         palette, card = self.palette(), self.rect().adjusted(2, 2, -2, -2)
         strong = self.isChecked() or self.hasFocus() or self.underMouse()
-        color = QColor(theme.ACCENT) if strong else theme.hairline(palette)
+        color = QColor(theme.accent()) if strong else theme.hairline(palette)
         painter.setPen(QPen(color, 3 if self.isChecked() else 1.5))
         painter.setBrush(palette.color(QPalette.Base))
         painter.drawRoundedRect(card, 8, 8)
@@ -133,10 +134,11 @@ class PersonTile(QAbstractButton):
                              painter.fontMetrics().elidedText(text, Qt.ElideRight, place.width()))
         if self.isChecked():
             spot = QRect(_PAD + 4, _PAD + 4, 24, 24)
-            painter.setPen(QPen(Qt.white, 2))
-            painter.setBrush(QColor(theme.ACCENT))
+            tick = QColor(theme.on_accent())
+            painter.setPen(QPen(tick, 2))
+            painter.setBrush(QColor(theme.accent()))
             painter.drawEllipse(spot)
-            painter.setPen(QPen(Qt.white, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setPen(QPen(tick, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.drawPolyline([spot.topLeft() + QPoint(*p) for p in ((7, 12), (11, 16), (18, 8))])
 
 

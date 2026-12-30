@@ -321,10 +321,12 @@ class FinalCheckView(theme.ThemedWidget):
         moving = any(p.verdict != Verdict.REVIEW for p in self._pending)
         if can_undo and not moving:
             self._show_done()
+            theme.announce(self, f"{self._done_title.text()}. {self._done_text.text()}")
             return
         self._pages.setCurrentIndex(0)
         self._show_tab(self._tab if self._tab != CHECK else self._first_tab())
         self._grid.setFocus()
+        theme.announce(self, f"{self._headline.text()}. {self._subline.text()}")
 
     def offer_family(self, possible: bool, nobody_recognised: bool = False) -> None:
         """Whether this folder can be searched for the user's family, and whether that
@@ -661,6 +663,10 @@ class FinalCheckView(theme.ThemedWidget):
         for photo_id in ids:
             self._grid.refresh(photo_id)
         self._refresh_counts()
+        changed = [self._by_id[i] for i in ids]
+        what = changed[0].filename if len(changed) == 1 else _count(len(changed))
+        sides = {theme.VERDICT_LABEL[p.verdict] for p in changed}
+        theme.announce(self, f"{what}: {sides.pop() if len(sides) == 1 else 'changed'}. {self._headline.text()}")
         self.review_state_changed.emit()
 
     # ── looking closer ──
