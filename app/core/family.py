@@ -266,7 +266,9 @@ class FolderPeople:
             if person.is_family and len(person.examples):
                 here = {g for g, who in known.items() if who is person}
                 found.update(self._apart_and_alike(person.examples, here, chosen, _SAME_PERSON_ELSEWHERE))
-        return found
+        # Somebody recognised and not chosen was left out on purpose.
+        wanted = {id(who) for who in known.values()}
+        return {g for g in found if self._known_as(g) is None or id(self._known_as(g)) in wanted}
 
     # ── what the user said ──
     def learn(self, chosen: Iterable[int], names: Optional[Mapping[int, str]] = None,
