@@ -7,7 +7,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from app.core.models import Photo, Verdict
 from app.ui.compare_dialog import MAX_IMAGE_PX, MIN_IMAGE_PX, CompareDialog, fit_image_px
@@ -74,6 +74,23 @@ class CompareUx20Tests(unittest.TestCase):
         self.assertGreater(fit_image_px(2, 1920, 1040), fit_image_px(4, 1920, 1040))
         self.assertEqual(MIN_IMAGE_PX, fit_image_px(8, 1000, 600))
         self.assertEqual(fit_image_px(4, 1920, 1040), fit_image_px(8, 1920, 1040))  # >4 scrolls
+
+    def test_the_photos_fill_a_large_window(self):
+        # UX-36: they were locked to a square, with empty space beside and below them.
+        with photo_folder() as d:
+            dlg = CompareDialog([_photo(_portrait(d, f"{i}.jpg"), str(i)) for i in range(2)], image_px=400)
+            self.addCleanup(dlg.deleteLater)
+            dlg.resize(2400, 1400)
+            dlg.show()
+            self.app.processEvents()
+            for panel in dlg._panels:
+                self.assertGreater(panel.view.width(), panel.width() - 30)
+                self.assertGreater(panel.view.height(), 1000)
+                self.assertLess(panel._verdict_label.height(), 40)
+            dlg.resize(1000, 900)       # smaller: the photos shrink, nothing is cut off
+            self.app.processEvents()
+            self.assertEqual(0, dlg.findChild(QScrollArea).horizontalScrollBar().maximum())
+            dlg.close()
 
     def test_shared_loader_bounds_and_rotates(self):
         with photo_folder() as d:

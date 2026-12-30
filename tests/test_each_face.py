@@ -135,6 +135,7 @@ class ShowFacesTests(unittest.TestCase):
         dialog = CompareDialog([_photo("a", (GOOD,)), _photo("b", ())], image_px=400)
         self.addCleanup(dialog.deleteLater)
         view = dialog._panels[0].view
+        view.setFixedSize(400, 400)
         white = QImage(400, 400, QImage.Format_RGB32)
         white.fill(Qt.white)
         view.set_image(white)

@@ -16,19 +16,22 @@ from app.core.scoring import best_first
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
 from app.ui.zoom_pan_view import ZoomPanView
 
-# Panel image size limits (logical px). The actual size follows the screen:
-# up to four photos fit side by side without scrolling (UX-20).
+# Panel image size limits (logical px). The actual size follows the screen: up to four
+# photos fit side by side without scrolling (UX-20), and they fill the window (UX-36).
 MIN_IMAGE_PX = 320
-MAX_IMAGE_PX = 900
+MAX_IMAGE_PX = 1600
 _AROUND_IMAGE = 380     # height of the header, stats, buttons and window frame
 
 
 def fit_image_px(count: int, avail_w: int, avail_h: int) -> int:
     """Largest square image size so min(count, 4) panels fit the screen."""
     per_row = max(1, min(count, 4))
-    by_width = (avail_w - 120) // per_row - 30
     by_height = avail_h - _AROUND_IMAGE
-    return max(MIN_IMAGE_PX, min(MAX_IMAGE_PX, by_width, by_height))
+    return max(MIN_IMAGE_PX, min(MAX_IMAGE_PX, _width_each(per_row, avail_w), by_height))
+
+
+def _width_each(per_row: int, avail_w: int) -> int:
+    return (avail_w - 120) // per_row - 30
 
 
 class _Loaded(QObject):
@@ -56,10 +59,9 @@ class _PhotoPanel(QFrame):
 
     only_this_requested = Signal()      # keep this one and set the others aside
 
-    def __init__(self, photo: Photo, is_best: bool, image_px: int, reason: str = "", parent=None):
+    def __init__(self, photo: Photo, is_best: bool, least_px: int, reason: str = "", parent=None):
         super().__init__(parent)
         self.photo = photo
-        self._image_px = image_px
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
 
@@ -67,9 +69,9 @@ class _PhotoPanel(QFrame):
         # decoded on the UI thread (UX-20). Zoom/pan here is mirrored onto the
         # other photos by the dialog (FEAT-07).
         self._image = ZoomPanView()
-        self._image.setFixedSize(image_px, image_px)
+        self._image.setMinimumSize(least_px, min(least_px, MIN_IMAGE_PX))
         self._image.setAccessibleName(photo.filename)
-        layout.addWidget(self._image)
+        layout.addWidget(self._image, stretch=1)
 
         star = "★ Best  " if is_best else ""
         head = QLabel(f"{star}{photo.filename}")
@@ -162,8 +164,10 @@ class CompareDialog(QDialog):
             avail.height() - self._strip.wanted_height() - _AROUND_IMAGE >= MIN_IMAGE_PX)
         if image_px is None:
             image_px = room if show_strip else fit_image_px(len(photos), avail.width(), avail.height())
-        per_row = min(len(photos), 4)
-        self.resize(min(avail.width() - 40, (image_px + 40) * per_row + 60),
+        per_row = max(1, min(len(photos), 4))
+        # Most photos are wider than high: give them the width there is, up to 3:2.
+        wide = max(image_px, min(_width_each(per_row, avail.width()), image_px * 3 // 2))
+        self.resize(min(avail.width() - 40, (wide + 40) * per_row + 60),
                     min(avail.height() - 40, image_px + 350 + (self._strip.wanted_height() if show_strip else 0)))
 
         # The mark never contradicts what is kept: how people look can outweigh the score.
@@ -182,7 +186,9 @@ class CompareDialog(QDialog):
         row = QHBoxLayout(row_widget)
         self._panels = []
         for p in photos:
-            panel = _PhotoPanel(p, is_best=(p.id == best_id), image_px=image_px,
+            # Up to four shrink with the window; more keep their size and scroll.
+            panel = _PhotoPanel(p, is_best=(p.id == best_id),
+                                least_px=image_px if len(photos) > 4 else min(image_px, MIN_IMAGE_PX),
                                 reason=(reasons or {}).get(p.id, ""))
             self._panels.append(panel)
             panel.only_this_requested.connect(lambda chosen=panel: self._keep_only(chosen))
@@ -198,7 +204,7 @@ class CompareDialog(QDialog):
         self._relay = _Loaded()
         self._relay.done.connect(self._on_loaded)
         self._closed = False
-        decode_px = int(image_px * screen.devicePixelRatio())
+        decode_px = int(wide * screen.devicePixelRatio())
         for p in photos:
             QThreadPool.globalInstance().start(_LoadTask(p, decode_px, self._relay))
 
