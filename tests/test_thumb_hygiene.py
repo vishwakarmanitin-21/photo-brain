@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.main_window import MainWindow
-from app.ui.review_view import ReviewView, THUMB_CACHE_SIZE
+from app.ui.photo_card import THUMB_CACHE_SIZE
+from app.ui.review_view import ReviewView
 
 
 class ThumbWorkerHygieneTests(unittest.TestCase):

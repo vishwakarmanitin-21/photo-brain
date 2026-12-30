@@ -6,7 +6,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
-from app.ui.review_view import ReviewView, cluster_display_label
+from app.core.review_rules import cluster_display_label
+from app.ui.review_view import ReviewView
 
 
 def _cluster(cid, count, exact=False, reviewed=False, applied=False):

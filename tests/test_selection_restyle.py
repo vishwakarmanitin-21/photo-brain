@@ -9,7 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
-from app.ui.review_view import ReviewView, ThumbnailWidget
+from app.ui.photo_card import ThumbnailWidget
+from app.ui.review_view import ReviewView
 
 
 def _p(i):

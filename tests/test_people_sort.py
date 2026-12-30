@@ -7,12 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
-from app.ui.review_view import (
-    ReviewView, sort_photos, photo_matches_expression,
-    SORT_SMILING, SORT_EYES_OPEN, SORT_FRONTAL,
-    EXPR_FILTER_SMILING, EXPR_FILTER_EYES_OPEN, EXPR_FILTER_BLINKING,
-    EXPR_FILTER_LOOKING_AWAY, EXPR_FILTER_ALL,
+from app.core.review_rules import (
+    sort_photos, photo_matches_expression, SORT_SMILING, SORT_EYES_OPEN, SORT_FRONTAL,
+    EXPR_FILTER_SMILING, EXPR_FILTER_EYES_OPEN, EXPR_FILTER_BLINKING, EXPR_FILTER_LOOKING_AWAY, EXPR_FILTER_ALL,
 )
+from app.ui.review_view import ReviewView
 
 
 def _face_photo(pid, faces=1, smile=0.0, eyes=1.0, natural=0.5, frontal=1.0,

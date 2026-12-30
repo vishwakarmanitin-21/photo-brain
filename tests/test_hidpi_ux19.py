@@ -12,9 +12,8 @@ from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
 from app.ui import review_view
-from app.ui.review_view import (
-    PREVIEW_STEPS, THUMB_CACHE_SIZE, ReviewView, ThumbnailWidget, preview_step,
-)
+from app.ui.photo_card import PREVIEW_STEPS, THUMB_CACHE_SIZE, ThumbnailWidget, preview_step
+from app.ui.review_view import ReviewView
 
 
 def _p(pid="p"):

@@ -12,7 +12,8 @@ from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
 from app.ui import review_view
-from app.ui.review_view import VIEW_ALL, ReviewView
+from app.core.review_rules import VIEW_ALL
+from app.ui.review_view import ReviewView
 
 N = 3000
 

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from app.core.models import Photo, Verdict
 from app.ui.main_window import _verdict_bytes
 from app.ui.dialogs import ApplyConfirmDialog
-from app.ui.review_view import _format_size
+from app.core.review_rules import _format_size
 
 
 def _p(verdict, size):

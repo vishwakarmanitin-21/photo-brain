@@ -9,7 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
-from app.ui.review_view import MAX_COMPARE, VIEW_ALL, ReviewView, compare_targets
+from app.core.review_rules import MAX_COMPARE, VIEW_ALL, compare_targets
+from app.ui.review_view import ReviewView
 
 
 def _p(pid, score=0.5, cluster="c1"):

@@ -6,10 +6,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict
-from app.ui.review_view import (
-    ReviewView, sort_photos,
-    SORT_BEST, SORT_NEWEST, SORT_OLDEST, SORT_LARGEST, SORT_SMALLEST,
-)
+from app.core.review_rules import sort_photos, SORT_BEST, SORT_NEWEST, SORT_OLDEST, SORT_LARGEST, SORT_SMALLEST
+from app.ui.review_view import ReviewView
 
 
 def _photo(pid, score=0.5, size=10, dt=None, name=None):

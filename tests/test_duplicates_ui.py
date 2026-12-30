@@ -7,10 +7,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
 from app.core.models import Cluster, Photo, Verdict, DupType
-from app.ui.review_view import (
-    ReviewView, photo_matches_dup,
-    DUP_FILTER_EXACT, DUP_FILTER_NEAR, DUP_FILTER_UNIQUE,
-)
+from app.core.review_rules import photo_matches_dup, DUP_FILTER_EXACT, DUP_FILTER_NEAR, DUP_FILTER_UNIQUE
+from app.ui.review_view import ReviewView
 
 
 def _photo(pid, dup=DupType.NONE, score=0.5, cid="c"):
