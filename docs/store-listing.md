@@ -75,6 +75,7 @@ The start screen shows the version number: take it again with every version.
 | Windows may back up the app's data to OneDrive | **No** (the form's default is yes) | The saved people hold numbers of their faces, which must stay on the PC |
 | Tested to meet accessibility guidelines | No | Not tested against a named guideline |
 | Creates content with AI | No | It only sorts photos |
+| Age rating (IARC) | All nine questions No: suitable for all ages, 3+ | No content, sharing, sales or location. Answer again if that changes |
 | Phone and address | Empty | Optional, and shown to everybody |
 
 ## Submission options: why runFullTrust
