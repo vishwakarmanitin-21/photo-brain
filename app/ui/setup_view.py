@@ -165,7 +165,7 @@ class SetupView(theme.ThemedWidget):
             theme.SMALL_PT, soft=True,
             text="PhotoBrain keeps its notes in a small .photobrain folder beside your photos.\n"
                  f"Version {APP_VERSION}. "
-                 "Created by Nitin Vishwakarma (vishwakarma.nitin@gmail.com)")
+                 "Created by Nitin Vishwakarma")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.apply_styles()
