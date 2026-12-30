@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from PySide6.QtCore import (
-    QAbstractListModel, QEvent, QModelIndex, QObject, QRect, QRectF, QRunnable, QSize, Qt,
+    QAbstractListModel, QEvent, QModelIndex, QObject, QPoint, QRect, QRectF, QRunnable, QSize, Qt,
     QThreadPool, Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QPen, QPixmap
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemD
 
 from app.core.models import Photo, Verdict
 from app.core.video import length_text
+from app.ui.close_loader import CloseLoader
 from app.ui.theme import BODY_PT, MARK_COLOR, ON_MARK, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, accent, hairline, muted
 
 PhotoRole = Qt.UserRole + 1
@@ -27,6 +28,8 @@ _PAD = 8                # inside each card
 _IMAGE_SHAPE = 0.75     # height of the picture area per width
 _PICTURES_KEPT = 500    # ready-to-draw pictures (about 200 MB at the very most)
 _LOADERS = 4
+_SMALL_PX = 370         # up to here the saved small picture (320 pixels) looks sharp enough
+_STEP_PX = 160          # sharp pictures come in steps of this, so that not every new size reloads them
 
 
 class _Loaded(QObject):
@@ -150,24 +153,32 @@ class PhotoTileDelegate(QStyledItemDelegate):
 
     toggled = Signal(str)       # photo id: its button was clicked
 
-    def __init__(self, loader: ThumbLoader, parent=None):
+    def __init__(self, loader: ThumbLoader, close: CloseLoader, parent=None):
         super().__init__(parent)
-        self._loader = loader
+        self._loader, self._close = loader, close
+        self.sharp_px = 0       # how large pictures are loaded from the photos; 0: the small ones do
+        self.set_zoom(1.0)
+        self.tile_size = QSize(_TILE_MIN, self.tile_height(_TILE_MIN))     # set by the grid
+
+    def set_zoom(self, zoom: float) -> None:
         self._button_font = QFont()
-        self._button_font.setPointSize(SMALL_PT)
+        self._button_font.setPointSizeF(SMALL_PT * zoom)
         self._button_font.setBold(True)
         self._small_font = QFont()
-        self._small_font.setPointSize(SMALL_PT)
+        self._small_font.setPointSizeF(SMALL_PT * zoom)
         self._body_font = QFont()
-        self._body_font.setPointSize(BODY_PT)
+        self._body_font.setPointSizeF(BODY_PT * zoom)
         self._button_metrics = QFontMetrics(self._button_font)
         self._small_metrics = QFontMetrics(self._small_font)
         self._body_metrics = QFontMetrics(self._body_font)
-        self._button_height = self._button_metrics.height() + 10
-        self.tile_size = QSize(_TILE_MIN, self.tile_height(_TILE_MIN))     # set by the grid
+        self._button_height = self._button_metrics.height() + round(10 * zoom)
+
+    @staticmethod
+    def picture_width(tile_width: int) -> int:
+        return tile_width - 2 * (_GAP + _PAD)
 
     def tile_height(self, width: int) -> int:
-        picture = round((width - 2 * (_GAP + _PAD)) * _IMAGE_SHAPE)
+        picture = round(self.picture_width(width) * _IMAGE_SHAPE)
         return 2 * (_GAP + _PAD) + picture + 8 + self._button_height + 6 + self._body_metrics.height()
 
     def _parts(self, tile: QRect, verdict: Verdict) -> tuple[QRect, QRect, QRect, QRect]:
@@ -195,6 +206,12 @@ class PhotoTileDelegate(QStyledItemDelegate):
 
         target = picture_area
         picture = self._loader.get(photo)
+        if self.sharp_px:
+            close = self._close.get(photo)
+            if close is not None:
+                picture = close.picture
+            else:
+                self._close.ask(photo, [], QSize(self.sharp_px, self.sharp_px), 0)
         if picture is not None and not picture.isNull():
             size = picture.size().scaled(picture_area.size(), Qt.KeepAspectRatio)
             target = QRect(0, 0, size.width(), size.height())
@@ -284,8 +301,10 @@ class PhotoGrid(QListView):
                  parent=None):
         super().__init__(parent)
         self._loader = ThumbLoader(self)
+        self._close = CloseLoader(self)
+        self._zoom = 1.0
         self._model = PhotoListModel(reason_of, is_unsure, self)
-        self._tiles = PhotoTileDelegate(self._loader, self)
+        self._tiles = PhotoTileDelegate(self._loader, self._close, self)
         self.setModel(self._model)
         self.setItemDelegate(self._tiles)
         self.setViewMode(QListView.IconMode)
@@ -301,6 +320,7 @@ class PhotoGrid(QListView):
         self.setAccessibleName("Photos")
         self.viewport().setAutoFillBackground(False)
         self._loader.ready.connect(self._model.refresh)
+        self._close.ready.connect(self._model.refresh)
         self._tiles.toggled.connect(lambda photo_id: self.toggle_requested.emit([photo_id]))
         self.doubleClicked.connect(self._on_double_click)
 
@@ -318,9 +338,11 @@ class PhotoGrid(QListView):
 
     def forget_pictures(self) -> None:
         self._loader.clear()
+        self._close.clear()
 
     def wait_for_pictures(self) -> None:
         self._loader.wait()
+        self._close.wait()
 
     def refresh(self, photo_id: str) -> None:
         self._model.refresh(photo_id)
@@ -339,14 +361,44 @@ class PhotoGrid(QListView):
             self.scrollTo(index)
 
     # ── layout ──
+    def set_zoom(self, zoom: float) -> None:
+        """Tiles and texts in another size, with the same photo at the top."""
+        top = self.indexAt(self.viewport().rect().topLeft() + QPoint(_GAP + _PAD, _GAP + _PAD))
+        self._zoom = zoom
+        self._tiles.set_zoom(zoom)
+        self._close.set_zoom(zoom)
+        self._fit_tiles()
+        self.doItemsLayout()
+        if top.isValid():
+            self.scrollTo(top, QAbstractItemView.PositionAtTop)
+
+    def paintEvent(self, event) -> None:
+        if self._tiles.sharp_px:
+            self._close.wanted = frozenset(p.id for p in self._on_screen())
+        super().paintEvent(event)
+
+    def _on_screen(self) -> list[Photo]:
+        """The photos to be seen now, and a row more on either side."""
+        tile = self.gridSize()
+        across = max(1, self.viewport().width() // max(1, tile.width()))
+        row = self.verticalScrollBar().value() // max(1, tile.height())
+        rows = self.viewport().height() // max(1, tile.height()) + 3
+        return self.photos()[max(0, row - 1) * across:(row + rows) * across]
+
     def resizeEvent(self, event) -> None:
         self._fit_tiles()
         super().resizeEvent(event)
 
     def _fit_tiles(self) -> None:
         room = self.viewport().width() - 2
-        width = max(_TILE_MIN, room // max(1, room // _TILE_MIN))
+        least = min(max(1, room), round(_TILE_MIN * self._zoom))
+        width = max(least, room // max(1, room // least))
         size = QSize(width, self._tiles.tile_height(width))
+        need = self._tiles.picture_width(width) * self.devicePixelRatioF()
+        sharp = 0 if need <= _SMALL_PX else -(-round(need) // _STEP_PX) * _STEP_PX
+        if sharp != self._tiles.sharp_px:
+            self._tiles.sharp_px = sharp
+            self._close.clear()
         if size != self.gridSize():
             self._tiles.tile_size = size
             self.setGridSize(size)

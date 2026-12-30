@@ -45,6 +45,7 @@ class AppSettings:
     K_COUNT = "final_check/count"
     K_COUNT_SESSION = "final_check/count_session"
     K_ONLY_FAMILY = "final_check/only_family"
+    K_CHECK_ZOOM = "final_check/zoom"
     K_VIDEOS = "scan/videos"
     K_SORT_ARRANGE = "sorting/arrange"
     K_COPY_ARRANGE = "copying/arrange"
@@ -123,6 +124,13 @@ class AppSettings:
 
     def save_only_family(self, value: bool) -> None:
         self._s.setValue(self.K_ONLY_FAMILY, bool(value))
+
+    def check_zoom(self) -> int:
+        """How large everything on the final check is, in percent."""
+        return _to_int(self._s.value(self.K_CHECK_ZOOM), 100)
+
+    def save_check_zoom(self, percent: int) -> None:
+        self._s.setValue(self.K_CHECK_ZOOM, int(percent))
 
     # ── Sorting and copying ──
     def sort_arrange(self, default: str) -> str:

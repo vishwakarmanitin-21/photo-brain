@@ -209,6 +209,8 @@ class MainWindow(QMainWindow):
         self.final_check_view.copy_requested.connect(self._copy_photos)
         self.final_check_view.free_space_requested.connect(self._free_space)
         self.final_check_view.review_state_changed.connect(self._schedule_review_save)
+        self.final_check_view.set_zoom(self._settings.check_zoom())
+        self.final_check_view.zoom_changed.connect(self._settings.save_check_zoom)
         self.final_check_view.amount_changed.connect(self._settings.save_amount)
         self.final_check_view.count_changed.connect(lambda n: self._settings.save_count(self.session_id, n))
         self.final_check_view.family_requested.connect(self._choose_family)

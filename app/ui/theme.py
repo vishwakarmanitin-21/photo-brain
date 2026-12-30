@@ -5,11 +5,12 @@ Windows themes all work. The verdict colours carry white text at 4.5:1 or better
 No screen names a colour of its own: tests/test_readable_ux30.py measures them all.
 """
 import ctypes
+import re
 import sys
 from typing import Callable
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QPalette
+from PySide6.QtGui import QAccessible, QAccessibleAnnouncementEvent, QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QProgressBar, QPushButton, QRadioButton, QWidget
 
 from app.core.models import Verdict
@@ -105,6 +106,22 @@ def hairline(palette: QPalette) -> QColor:
         (text.red(), back.red()), (text.green(), back.green()), (text.blue(), back.blue()))))
 
 
+def zoom_style(widget: QWidget, zoom: float) -> None:
+    """Enlarge every text size and distance a style has just given this widget."""
+    def larger(size: re.Match) -> str:
+        number, unit = float(size[1]) * zoom, size[2]
+        return f"{number:.1f}pt" if unit == "pt" else f"{max(1, round(number)) if number else 0}px"
+
+    if zoom != 1.0:
+        widget.setStyleSheet(re.sub(r"(\d+)(pt|px)", larger, widget.styleSheet()))
+
+
+def zoomed_font(zoom: float) -> QFont:
+    font = QFont(QApplication.font())
+    font.setPointSizeF(font.pointSizeF() * zoom)
+    return font
+
+
 def style_text(label: QLabel, size: int = BODY_PT, bold: bool = False, soft: bool = False) -> None:
     color = muted(QApplication.palette()).name() if soft else "palette(window-text)"
     label.setStyleSheet(f"font-size: {size}pt; font-weight: {600 if bold else 400}; color: {color};")
@@ -166,7 +183,8 @@ def style_choice(button: QPushButton) -> None:
 
 
 def style_verdict(button: QPushButton, verdict: Verdict) -> None:
-    button.setStyleSheet(f"background-color: {VERDICT_COLOR[verdict]}; color: white; padding: 4px 10px; border-radius: 3px;")
+    button.setStyleSheet(f"background-color: {VERDICT_COLOR[verdict]}; color: white; padding: 4px 10px; border-radius: 3px; "
+                         f"font-size: {SMALL_PT}pt;")
 
 
 def style_check(box: QCheckBox) -> None:
@@ -227,6 +245,7 @@ class ThemedWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._stylers: dict[QWidget, Callable] = {}
+        self._text_zoom = 1.0
 
     def styled(self, widget, style: Callable):
         self._stylers[widget] = style
@@ -242,8 +261,12 @@ class ThemedWidget(QWidget):
         return button
 
     def apply_styles(self) -> None:
-        for widget, style in self._stylers.items():
-            style(widget)
+        for widget in self._stylers:
+            self.apply_style(widget)
+
+    def apply_style(self, widget: QWidget) -> None:
+        self._stylers[widget](widget)
+        zoom_style(widget, self._text_zoom)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

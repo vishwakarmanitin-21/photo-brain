@@ -11,10 +11,11 @@ the review screen stays the single owner of verdicts and undo.
 import math
 import os
 from collections import OrderedDict
+from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QThreadPool, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QImage
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout
 
 from app.core.models import Photo, Verdict
 from app.core.video import length_text
@@ -40,6 +41,10 @@ VIDEO_HELP = ("Space or double-click: play and pause  ·  , and . : 5 seconds ba
               "K keep · A set aside · D delete · R undecided  ·  Ctrl+Z undo  ·  O: open in Windows  ·  "
               "Esc: back to the grid")
 
+# In the final check, where buttons say the rest.
+QUICK_HELP = "Turn the wheel or double-click to zoom, drag to move.  ←/→ previous and next, F shows the faces, Esc closes."
+QUICK_VIDEO_HELP = "Space plays and pauses.  ←/→ previous and next, Esc closes."
+
 
 class _Loaded(QObject):
     done = Signal(str, str, QImage)  # photo id, kind ("screen" | "full"), image
@@ -61,8 +66,18 @@ class _Load(QRunnable):
 
 class PhotoViewer(QDialog):
     def __init__(self, photos: list[Photo], start_index: int = 0,
-                 on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None, on_swap=None):
+                 on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None, on_swap=None,
+                 quick: bool = False, swap_text: Optional[Callable[[Photo], str]] = None,
+                 shots_of: Optional[Callable[[Photo], Sequence[Photo]]] = None):
+        """`quick`, for the final check: buttons to decide with, no scores and no Delete.
+        `swap_text` names the button for `on_swap`; empty where there is nothing to swap.
+        `shots_of` gives the similar shots a photo stands among: they are counted
+        together, and the zoom stays while flicking through them."""
         super().__init__(parent)
+        self._quick = quick
+        self._swap_text = swap_text or (lambda photo: "")
+        self._shots_of = shots_of or (lambda photo: ())
+        self._carried: Optional[tuple[float, float, float]] = None     # the zoom of the shot before
         self.setWindowTitle("PhotoBrain — photo")
         self.setWindowFlags(self.windowFlags() | Qt.Window | Qt.WindowMaximizeButtonHint)
         self._photos = photos
@@ -109,7 +124,10 @@ class PhotoViewer(QDialog):
         layout.addWidget(self._body, 1)
         self._help = QLabel()
         theme.style_text(self._help, theme.SMALL_PT, soft=True)
-        layout.addWidget(self._help)
+        if quick:
+            layout.addLayout(self._build_buttons())
+        else:
+            layout.addWidget(self._help)
 
         screen = (parent.screen() if parent is not None else None)
         if screen is not None:
@@ -121,6 +139,32 @@ class PhotoViewer(QDialog):
             self._screen_px = 2400
         self.setWindowState(Qt.WindowMaximized)
         self._show_current()
+
+    def _build_buttons(self) -> QHBoxLayout:
+        def button(text: str, style: Callable, tip: str, on_click: Callable) -> QPushButton:
+            made = QPushButton(text)
+            style(made)
+            made.setToolTip(tip)
+            made.setFocusPolicy(Qt.NoFocus)     # the keys belong to the photo
+            made.setAutoDefault(False)
+            made.clicked.connect(lambda _=False: on_click())
+            return made
+
+        self._back_btn = button("‹  Previous", theme.style_secondary, "The photo before (←)", lambda: self._go(-1))
+        self._next_btn = button("Next  ›", theme.style_secondary, "The next photo (→)", lambda: self._go(1))
+        self._side_btn = button("", theme.style_secondary, "", self._change_side)
+        self._swap_btn = button("", theme.style_primary, "Keep this shot and set the others of its moment aside (S)", self._swap)
+        close = button("Close", theme.style_secondary, "Back to the final check (Esc)", self.accept)
+        self._help.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # gives way in a narrow window
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self._back_btn)
+        row.addWidget(self._next_btn)
+        row.addSpacing(8)
+        row.addWidget(self._help, 1)
+        for widget in (self._side_btn, self._swap_btn, close):
+            row.addWidget(widget)
+        return row
 
     # ── public ──
     def current_photo(self) -> Photo:
@@ -150,11 +194,17 @@ class PhotoViewer(QDialog):
             while len(self._screen_images) > SCREEN_CACHE:
                 self._screen_images.popitem(last=False)
             if photo_id == current.id and not self._view.has_image():
-                self._view.set_image(image, self._natural_size(current))
+                self._show_image(image)
                 self._update_zoom_label()
         elif photo_id == current.id:
             # Swap in full resolution without moving the view.
             self._view.set_image(image, self._natural_size(current), keep_view=True)
+
+    def _show_image(self, image: QImage):
+        self._view.set_image(image, self._natural_size(self.current_photo()))
+        if self._carried is not None:
+            self._view.set_view(*self._carried)
+            self._carried = None
 
     def _load_full_for_current(self):
         if not self._view.loaded_is_full_resolution() and not self.current_photo().is_video:
@@ -215,12 +265,15 @@ class PhotoViewer(QDialog):
         photo = self.current_photo()
         self._stop_video()
         self._play_btn.setVisible(photo.is_video)
-        text = VIDEO_HELP if photo.is_video else VIEWER_HELP
-        self._help.setText(f"S: keep this one instead of the kept shot  ·  {text}" if self._on_swap else text)
+        if self._quick:
+            self._help.setText(QUICK_VIDEO_HELP if photo.is_video else QUICK_HELP)
+        else:
+            text = VIDEO_HELP if photo.is_video else VIEWER_HELP
+            self._help.setText(f"S: keep this one instead of the kept shot  ·  {text}" if self._on_swap else text)
         self._mark_faces()
         cached = self._screen_images.get(photo.id)
         if cached is not None and not cached.isNull():
-            self._view.set_image(cached, self._natural_size(photo))
+            self._show_image(cached)
         elif cached is not None:
             self._view.set_message("(preview unavailable)")
         else:
@@ -235,10 +288,10 @@ class PhotoViewer(QDialog):
     def _update_info(self):
         photo = self.current_photo()
         quality = max(0, min(100, round((photo.quality_score or 0) * 100)))
-        about = f"Video, {length_text(photo.duration)}" if photo.is_video else f"Quality {quality}/100"
+        about = f"Video, {length_text(photo.duration)}" if photo.is_video else "" if self._quick else f"Quality {quality}/100"
         who = ", ".join(dict.fromkeys(self._names_for(photo).values()))
         self._title.setText("   ·   ".join(text for text in (
-            f"{self._index + 1} of {len(self._photos)}", photo.filename, about, who) if text))
+            self._place(photo), photo.filename, about, who) if text))
         color = theme.verdict_ink(photo.verdict)
         reason = self._reason_for(photo)
         self._verdict.setText(theme.VERDICT_LABEL[photo.verdict] + (f": {reason}" if reason else ""))
@@ -246,6 +299,41 @@ class PhotoViewer(QDialog):
         self._view.setAccessibleName(f"{self._title.text()}. {self._verdict.text()}")
         theme.announce(self, self._view.accessibleName())
         self._update_zoom_label()
+        if self._quick:
+            self._update_buttons(photo)
+
+    def _place(self, photo: Photo) -> str:
+        shots = [p.id for p in self._shots_of(photo)]
+        if photo.id in shots:
+            return f"Shot {shots.index(photo.id) + 1} of {len(shots)}"
+        return f"{self._index + 1} of {len(self._photos)}"
+
+    def _update_buttons(self, photo: Photo):
+        among = len(self._shots_of(photo)) > 1
+        kept = photo.verdict == Verdict.KEEP
+        self._back_btn.setEnabled(self._index > 0)
+        self._next_btn.setEnabled(self._index < len(self._photos) - 1)
+        self._side_btn.setText("Set this one aside" if kept else "Keep this one too" if among else "Keep this one")
+        self._side_btn.setToolTip("Changes only this photo ({})".format("A" if kept else "K"))
+        text = self._swap_text(photo) if self._on_swap else ""
+        self._swap_btn.setText(text)
+        self._swap_btn.setVisible(bool(text))
+
+    def _change_side(self):
+        self._decide(Verdict.ARCHIVE if self.current_photo().verdict == Verdict.KEEP else Verdict.KEEP)
+
+    def _decide(self, verdict: Verdict):
+        photo = self.current_photo()
+        if self._on_verdict:
+            self._on_verdict(photo, verdict)
+        else:
+            photo.verdict = verdict
+            photo.user_override = True
+        self._update_info()
+
+    def _swap(self):
+        self._on_swap(self.current_photo())
+        self._update_info()
 
     def _update_zoom_label(self):
         if self._view.has_image():
@@ -257,6 +345,11 @@ class PhotoViewer(QDialog):
     def _go(self, step: int):
         new = max(0, min(len(self._photos) - 1, self._index + step))
         if new != self._index:
+            together = {p.id for p in self._shots_of(self.current_photo())}
+            zoomed = self._view.has_image() and not self._view.is_fit()
+            same = self._photos[new].id in together
+            # Still loading: what was carried here has not been shown yet, and goes on.
+            self._carried = (self._view.view() if zoomed else None if self._view.has_image() else self._carried) if same else None
             self._index = new
             self._show_current()
 
@@ -268,16 +361,10 @@ class PhotoViewer(QDialog):
                 self._on_undo()
                 self._update_info()
         elif key in _KEY_VERDICT and not mods & (Qt.ControlModifier | Qt.AltModifier):
-            photo = self.current_photo()
-            if self._on_verdict:
-                self._on_verdict(photo, _KEY_VERDICT[key])
-            else:
-                photo.verdict = _KEY_VERDICT[key]
-                photo.user_override = True
-            self._update_info()
+            if not self._quick or key in (Qt.Key_K, Qt.Key_A):
+                self._decide(_KEY_VERDICT[key])
         elif key == Qt.Key_S and self._on_swap and not mods & (Qt.ControlModifier | Qt.AltModifier):
-            self._on_swap(self.current_photo())
-            self._update_info()
+            self._swap()
         elif key in (Qt.Key_Right, Qt.Key_PageDown):
             self._go(1)
         elif key in (Qt.Key_Left, Qt.Key_PageUp):

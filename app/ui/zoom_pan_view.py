@@ -170,6 +170,10 @@ class ZoomPanView(QWidget):
     def zoom_by(self, factor: float, anchor: QPointF = None):
         self._set_zoom(self.zoom() * factor, anchor)
 
+    def view(self) -> tuple[float, float, float]:
+        """What `set_view` takes: zoom relative to fit, and the centre."""
+        return self.zoom() / self.fit_zoom(), self._cx, self._cy
+
     def set_view(self, relative_zoom: float, cx: float, cy: float):
         """Follow a linked view (no view_changed echo)."""
         if not self.has_image():

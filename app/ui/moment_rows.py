@@ -9,14 +9,13 @@ Only the cards near the screen exist and only their pictures are loaded, so a fo
 any size opens as fast as a small one. It shows and reports; the owner decides.
 """
 import time
-from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from statistics import median
 from typing import Callable, Mapping, Optional, Sequence
 
-from PySide6.QtCore import QObject, QRect, QRectF, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QImageReader, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractScrollArea, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
@@ -26,10 +25,9 @@ from app.core.face_columns import face_columns
 from app.core.models import Face, Photo, Verdict
 from app.core.moments import Moment
 from app.ui import theme
-from app.ui.face_strip import around_face
-from app.ui.image_loading import load_bounded_image, upright_size
+from app.ui.close_loader import Close, CloseLoader
+from app.ui.image_loading import upright_size
 from app.ui.photo_grid import ThumbLoader
-from app.util.cloud_files import download_size
 
 _WIDE, _TALL = 230, 300 # height of a picture, by its shape, in a window of _USUAL_WIDTH
 _USUAL_WIDTH = 1450
@@ -45,88 +43,7 @@ _BETWEEN = 12           # between cards
 _FACE = 58
 _FACE_GAP = 4
 _BIG_FACE = 76          # a face shown this large in the picture needs no cut-out
-_LOOK_PX = 2400         # enough of the photo for its faces to be cut out sharply
 _SPARE = 500            # pixels above and below the screen for which cards are built
-_LOADERS = 6
-_KEPT = 160             # pictures held ready, about 100 MB
-
-
-@dataclass
-class _Close:
-    """A shot in the size it is shown, and its faces."""
-    picture: QPixmap
-    faces: list[QPixmap]
-
-
-class _Relay(QObject):
-    done = Signal(str, QImage, list)
-
-
-class _CloseTask(QRunnable):
-    def __init__(self, photo: Photo, faces: list[Face], shot_px: QSize, face_px: int, loader: "CloseLoader"):
-        super().__init__()
-        self.photo, self.faces, self.shot_px, self.face_px, self.loader = photo, faces, shot_px, face_px, loader
-
-    def run(self):
-        picture, cuts = QImage(), []
-        # Scrolled past by now, or a file Windows would have to download first.
-        if self.photo.id in self.loader.wanted and download_size(self.photo.filepath) is None:
-            image = load_bounded_image(self.photo.filepath, _LOOK_PX if self.faces else max(self.shot_px.width(), self.shot_px.height()), self.photo.picture_at)
-            if not image.isNull():
-                picture = image.scaled(self.shot_px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                cuts = [image.copy(around_face(face, image.size())).scaled(
-                    self.face_px, self.face_px, Qt.KeepAspectRatio, Qt.SmoothTransformation) for face in self.faces]
-        try:
-            self.loader.relay.done.emit(self.photo.id, picture, cuts)
-        except RuntimeError:
-            pass    # the screen is gone
-
-
-class CloseLoader(QObject):
-    """Loads shots from the photos themselves, those on screen first."""
-
-    ready = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.wanted: frozenset[str] = frozenset()       # on screen now; read by the loading threads
-        self.relay = _Relay()
-        self.relay.done.connect(self._on_done)
-        self._ready: OrderedDict[str, _Close] = OrderedDict()
-        self._waiting: set[str] = set()
-        self._order = 0
-        self._pool = QThreadPool(self)
-        self._pool.setMaxThreadCount(_LOADERS)
-
-    def get(self, photo: Photo) -> Optional[_Close]:
-        close = self._ready.get(photo.id)
-        if close is not None:
-            self._ready.move_to_end(photo.id)
-        return close
-
-    def ask(self, photo: Photo, faces: list[Face], shot_px: QSize, face_px: int) -> None:
-        if photo.id in self._ready or photo.id in self._waiting:
-            return
-        self._waiting.add(photo.id)
-        self._order += 1
-        self._pool.start(_CloseTask(photo, faces, shot_px, face_px, self), self._order)
-
-    def clear(self) -> None:
-        self._pool.clear()
-        self._waiting.clear()
-        self._ready.clear()
-
-    def wait(self) -> None:
-        self._pool.waitForDone(20000)
-
-    def _on_done(self, photo_id: str, picture: QImage, cuts: list[QImage]) -> None:
-        self._waiting.discard(photo_id)
-        if picture.isNull():
-            return      # the small picture stays
-        self._ready[photo_id] = _Close(QPixmap.fromImage(picture), [QPixmap.fromImage(cut) for cut in cuts])
-        while len(self._ready) > _KEPT:
-            self._ready.popitem(last=False)
-        self.ready.emit(photo_id)
 
 
 def _when(photo: Photo) -> str:
@@ -149,15 +66,19 @@ def _worse_faces(photos: Sequence[Photo], faces: Mapping[str, list[Optional[Face
 
 
 class _Picture(QAbstractButton):
-    """One shot and its faces. A click keeps it instead of the others."""
+    """One shot and its faces. A click keeps it instead of the others, a double-click
+    shows it large."""
 
-    def __init__(self, photo: Photo, box: QSize, faces: list[Optional[Face]], worse: set[Face], parent=None):
+    double_clicked = Signal()
+
+    def __init__(self, photo: Photo, box: QSize, faces: list[Optional[Face]], worse: set[Face], face_px: int, parent=None):
         super().__init__(parent)
-        self.photo, self.faces, self._box, self._worse = photo, faces, box, worse
+        self.photo, self.faces, self._box, self._worse, self._face_px = photo, faces, box, worse, face_px
         self._small: Optional[QPixmap] = None
-        self._close: Optional[_Close] = None
+        self._close: Optional[Close] = None
+        self._opened = False        # the click being made was the second one
         self.current = False
-        self.setFixedSize(box.width(), box.height() + (_FACE + _FACE_GAP if faces else 0))
+        self.setFixedSize(box.width(), box.height() + (face_px + _FACE_GAP if faces else 0))
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)     # the list has the focus and moves the mark
 
@@ -165,9 +86,26 @@ class _Picture(QAbstractButton):
         self._small = picture
         self.update()
 
-    def show_close(self, close: Optional[_Close]) -> None:
+    def show_close(self, close: Optional[Close]) -> None:
         self._close = close
         self.update()
+
+    def mousePressEvent(self, event) -> None:
+        self._opened = False
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() != Qt.LeftButton:
+            return
+        self._opened = True
+        self.setDown(False)
+        self.double_clicked.emit()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._opened:
+            self._opened = False    # no second choice
+            return
+        super().mouseReleaseEvent(event)
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
@@ -210,7 +148,7 @@ class _Picture(QAbstractButton):
     def _paint_faces(self, painter: QPainter) -> None:
         cuts = iter(self._close.faces if self._close else ())
         for place, face in enumerate(self.faces):
-            box = QRect(place * (_FACE + _FACE_GAP), self._box.height() + _FACE_GAP, _FACE, _FACE)
+            box = QRect(place * (self._face_px + _FACE_GAP), self._box.height() + _FACE_GAP, self._face_px, self._face_px)
             if face is None:
                 painter.setPen(QPen(theme.hairline(self.palette()), 1, Qt.DashLine))
                 painter.drawRect(box.adjusted(0, 0, -1, -1))
@@ -227,16 +165,17 @@ class _Picture(QAbstractButton):
 class _Shot(QWidget):
     """A picture, the button that shows and changes its side, and the reason."""
 
-    def __init__(self, picture: _Picture, parent=None):
+    def __init__(self, picture: _Picture, zoom: float, parent=None):
         super().__init__(parent)
-        self.picture = picture
+        self.picture, self._zoom = picture, zoom
         self.verdict_btn = QPushButton()
         self.verdict_btn.setFocusPolicy(Qt.NoFocus)
         self.verdict_btn.setCursor(Qt.PointingHandCursor)
         self.reason = QLabel()
         self.reason.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         theme.style_text(self.reason, theme.SMALL_PT)
-        narrow = picture.width() < _NO_ROOM
+        theme.zoom_style(self.reason, zoom)
+        narrow = picture.width() < _NO_ROOM * zoom
         below = QVBoxLayout() if narrow else QHBoxLayout()
         below.setSpacing(3 if narrow else 7)
         below.addWidget(self.verdict_btn, 0, Qt.AlignLeft if narrow else Qt.Alignment())
@@ -255,13 +194,15 @@ class _Shot(QWidget):
         label = theme.VERDICT_LABEL[photo.verdict]
         self.verdict_btn.setText(label)
         theme.style_verdict(self.verdict_btn, photo.verdict)
+        theme.zoom_style(self.verdict_btn, self._zoom)
         change = "Set this one aside" if kept else "Keep this one too"
         self.verdict_btn.setToolTip(change)
         self.verdict_btn.setAccessibleName(f"{label}: {photo.filename}. {change}")
         self.reason.setText(reason)
         self.reason.setToolTip(reason)
         details = f"{photo.filename}\n{reason}{who}"
-        self.picture.setToolTip(details if kept else f"Click to keep this one instead\n{details}")
+        does = "Double-click to see it large" if kept else "Click to keep this one instead, double-click to see it large"
+        self.picture.setToolTip(f"{does}\n{details}")
         self.picture.setAccessibleName(f"{photo.filename}, {label}, {reason}")
         self.picture.setAccessibleDescription("Keeps only this shot of the moment")
         self.picture.update()
@@ -278,8 +219,10 @@ class MomentCard(QFrame):
         self.setObjectName("card")
         self._when = QLabel()
         theme.style_text(self._when, theme.SMALL_PT, soft=True)
+        theme.zoom_style(self._when, rows.zoom)
         self._mark = QLabel("Please check")
         theme.style_mark(self._mark)
+        theme.zoom_style(self._mark, rows.zoom)
         self._more = self._link("", "Show the other shots of this moment", self._turn_page)
         self._compare = self._link("Compare large", "See these shots side by side, large (C)",
                                    lambda: rows.compare_requested.emit([s.picture.photo.id for s in self.shots]))
@@ -306,6 +249,7 @@ class MomentCard(QFrame):
     def _link(self, text: str, tip: str, on_click: Callable) -> QPushButton:
         button = QPushButton(text)
         theme.style_small_link(button)
+        theme.zoom_style(button, self._rows.zoom)
         button.setToolTip(tip)
         button.setCursor(Qt.PointingHandCursor)
         button.setFocusPolicy(Qt.NoFocus)
@@ -343,8 +287,9 @@ class MomentCard(QFrame):
         worse = _worse_faces(photos, faces)
         self.shots = []
         for photo in photos:
-            shot = _Shot(_Picture(photo, self.box, faces[photo.id], worse))
+            shot = _Shot(_Picture(photo, self.box, faces[photo.id], worse, self._rows.face_px()), self._rows.zoom)
             shot.picture.clicked.connect(lambda _=False, i=photo.id: self._rows.pick(self.moment.id, i))
+            shot.picture.double_clicked.connect(lambda i=photo.id: self._rows.look_requested.emit(i))
             shot.verdict_btn.clicked.connect(lambda _=False, i=photo.id: self._rows.toggle_requested.emit([i]))
             self.shots.append(shot)
             self._row.insertWidget(len(self.shots) - 1, shot, 0, Qt.AlignTop)
@@ -353,8 +298,9 @@ class MomentCard(QFrame):
     def refresh(self) -> None:
         photos = self.moment.shots
         when = _when(photos[0])
-        shown = f"{len(self.shots)} of {len(photos)}" if len(self.shots) < len(photos) else str(len(photos))
-        self._when.setText(f"{when}  ·  {shown} shots" if when else f"{shown} shots")
+        # How many there are is plain to see, unless some are on another page.
+        shown = f"{len(self.shots)} of {len(photos)} shots" if len(self.shots) < len(photos) else ""
+        self._when.setText("  ·  ".join(text for text in (when, shown) if text))
         left = len(photos) - 1 - (self._page + 1) * (self._places - 1)
         self._more.setText(f"Show {min(left, self._places - 1)} more" if left > 0 else "Back to the first")
         unsure = self._rows.is_unsure(self.moment)
@@ -384,6 +330,7 @@ class MomentRows(QAbstractScrollArea):
     toggle_requested = Signal(list)             # photo ids
     verdict_requested = Signal(list, object)    # photo ids, Verdict
     open_requested = Signal(str)                # photo id, to see it large
+    look_requested = Signal(str)                # the same, by a double-click: its first click kept the photo
     compare_requested = Signal(list)            # photo ids
     selection_changed = Signal()
 
@@ -400,6 +347,7 @@ class MomentRows(QAbstractScrollArea):
         self._shape: dict[str, float] = {}      # of each moment's pictures: width by height
         self._sizes: dict[str, tuple[QSize, int]] = {}      # of its pictures, and how many fit
         self._scale = 0.0
+        self.zoom = 1.0     # chosen by the user: pictures and texts
         self._current = ""
         self._names: Mapping[str, Mapping[Face, str]] = {}
         self._groups: Mapping[str, Mapping[Face, int]] = {}
@@ -415,6 +363,15 @@ class MomentRows(QAbstractScrollArea):
         self.verticalScrollBar().setSingleStep(60)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("Similar shots")
+
+    def set_zoom(self, zoom: float) -> None:
+        self.zoom = zoom
+        self.setFont(theme.zoomed_font(zoom))
+        self._close.set_zoom(zoom)
+        self._lay_out_again()
+
+    def face_px(self) -> int:
+        return round(_FACE * self.zoom)
 
     # ── content ──
     def know_people(self, names: Mapping[str, Mapping[Face, str]], groups: Mapping[str, Mapping[Face, int]]) -> None:
@@ -489,9 +446,9 @@ class MomentRows(QAbstractScrollArea):
         # What nobody's eyes were found in is often no face at all, but a hand.
         columns = [c for c in columns if c.name or any(face.eyes_open is not None for face in c.faces.values())]
         everybody = [face for column in columns for face in column.faces.values()]
-        if not everybody or min(_shown_size(face, box) for face in everybody) >= _BIG_FACE:
+        if not everybody or min(_shown_size(face, box) for face in everybody) >= _BIG_FACE * self.zoom:
             return nothing
-        room = (box.width() + _FACE_GAP) // (_FACE + _FACE_GAP)
+        room = (box.width() + _FACE_GAP) // (self.face_px() + _FACE_GAP)
         if len(columns) > room:
             # Those who differ from shot to shot say most, then those known by name.
             def importance(column) -> tuple:
@@ -565,12 +522,12 @@ class MomentRows(QAbstractScrollArea):
 
     def _fit(self) -> None:
         room = self.viewport().width() - 2
-        self._scale = max(0.85, min(1.4, room / _USUAL_WIDTH))
+        self._scale = max(0.85, min(1.4, room / _USUAL_WIDTH)) * self.zoom
         self._sizes = {}
         for number, moment in enumerate(self._moments):
             shape = self._shape[moment.id]
             height = (_WIDE if shape > 1.1 else _TALL) * self._scale * (1.0 if number < self._first_sure else _SURE)
-            width = min(max(_NARROWEST, height * shape), (room - 2 * _PAD - 2 - _GAP) / 2)
+            width = min(max(_NARROWEST * self.zoom, height * shape), (room - 2 * _PAD - 2 - _GAP) / 2)
             box = QSize(round(width), round(min(height, width / shape + 10)) if width < height * shape else round(height))
             self._sizes[moment.id] = box, max(2, (room - 2 * _PAD - 2 + _GAP) // (box.width() + _GAP))
 
@@ -578,9 +535,9 @@ class MomentRows(QAbstractScrollArea):
         """With the height of everything in it."""
         box, places = self._sizes[moment.id]
         line = self.fontMetrics().height()
-        caption = line + 12 + (line + 4 if box.width() < _NO_ROOM else 0)
+        caption = line + round(12 * self.zoom) + (line + 4 if box.width() < _NO_ROOM * self.zoom else 0)
         return QSize(min(len(moment.shots), places) * (box.width() + _GAP) - _GAP + 2 * _PAD + 2,
-                     4 + (line + 10) + 4 + box.height() + (_FACE + _FACE_GAP if self._has_faces(moment) else 0) + 6 + caption + 8)
+                     4 + (line + round(10 * self.zoom)) + 4 + box.height() + (self.face_px() + _FACE_GAP if self._has_faces(moment) else 0) + 6 + caption + 8)
 
     def _arrange(self) -> None:
         self._fit()
@@ -622,7 +579,7 @@ class MomentRows(QAbstractScrollArea):
         """Whether faces may be cut out here; faces_of decides for the shots that are shown."""
         faces = [(p.id, face) for p in moment.shots for face in p.faces]
         return (any(face.main or face in self._names.get(i, {}) for i, face in faces)
-                and any(_shown_size(face, self._sizes[moment.id][0]) < _BIG_FACE for _, face in faces))
+                and any(_shown_size(face, self._sizes[moment.id][0]) < _BIG_FACE * self.zoom for _, face in faces))
 
     def _draw(self) -> None:
         top, height = self.verticalScrollBar().value(), self.viewport().height()
@@ -652,6 +609,7 @@ class MomentRows(QAbstractScrollArea):
         if label is None:
             label = self._headings[line.top] = QLabel(self.viewport())
         theme.style_text(label, bold=True)
+        theme.zoom_style(label, self.zoom)
         label.setText(line.heading)
         label.setGeometry(2, y, self.viewport().width() - 4, line.height)
         label.show()
@@ -672,7 +630,7 @@ class MomentRows(QAbstractScrollArea):
                 shot.picture.show_close(ready)
                 if ready is None:
                     self._close.ask(photo, [face for face in shot.picture.faces if face],
-                                    (card.box - QSize(10, 10)) * ratio, round(_FACE * ratio))
+                                    (card.box - QSize(10, 10)) * ratio, round(self.face_px() * ratio))
 
     def card_changed(self, card: MomentCard) -> None:
         """Other shots are in it now."""
@@ -718,6 +676,10 @@ class MomentRows(QAbstractScrollArea):
             self._draw()
 
     def resizeEvent(self, event) -> None:
+        self._lay_out_again()
+
+    def _lay_out_again(self) -> None:
+        """In another size, with the same moment at the top."""
         bar = self.verticalScrollBar()
         place = self._first_on_screen() if self._moments and self._lines else None
         self._headings_away()

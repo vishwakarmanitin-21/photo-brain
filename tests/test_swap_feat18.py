@@ -89,7 +89,7 @@ class SwapTests(unittest.TestCase):
 
     def test_key_in_the_large_view(self):
         def look(viewer):
-            self.assertIn("S: keep this one instead", viewer._help.text())
+            self.assertEqual("Keep this one instead", viewer._swap_btn.text())
             QTest.keyClick(viewer, Qt.Key_S)
             self.assertIn("Your choice", viewer._verdict.text())
             viewer.deleteLater()

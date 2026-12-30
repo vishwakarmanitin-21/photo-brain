@@ -9,10 +9,10 @@ Widgets only: deciding is app.core.auto_shortlist, moving files is the main wind
 from collections import Counter
 from typing import Iterable, Mapping, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from app.core.auto_shortlist import (
@@ -35,10 +35,12 @@ _AMOUNT_TEXT = {
     Amount.BEST: ("Only the best", "Keeps only the strongest shots, at least one from every event"),
 }
 
+ZOOMS = (75, 90, 100, 110, 125, 150, 175, 200)      # percent
+
 SHOTS, KEEPING, ASIDE, CLUTTER = "shots", "keeping", "aside", "clutter"
 _TAB_TEXT = {
-    SHOTS: ("Similar shots", "Green is kept. If another shot is better, click it."),
-    KEEPING: ("Single photos kept", "No similar shots of these. Click Keep to set one aside instead."),
+    SHOTS: ("Similar shots", "Green is kept. Click a better shot to keep that one, double-click to see it large."),
+    KEEPING: ("Single photos kept", "No similar shots of these. Click Keep to set one aside instead, double-click to see it large."),
     ASIDE: ("Others set aside", "Faulty shots and copies. They go to a separate folder; nothing is deleted."),
     CLUTTER: ("Not photos", "Screenshots, documents and forwarded graphics, the least certain first. They move to a folder "
                             "of their own, 06_NOT_PHOTOS. To keep them all, press Ctrl+A and then K."),
@@ -67,6 +69,7 @@ class FinalCheckView(theme.ThemedWidget):
     review_state_changed = Signal()     # something to save
     amount_changed = Signal(str)
     count_changed = Signal(int)         # how many photos to keep; 0: no number
+    zoom_changed = Signal(int)          # percent
     family_requested = Signal()         # let the user point out their family
     only_family_requested = Signal(bool)    # keep only their photos, or everyone's
 
@@ -89,7 +92,10 @@ class FinalCheckView(theme.ThemedWidget):
         self._in_rows: set[str] = set()         # the photos in them
         self._copies: set[str] = set()          # exact copies of those, listed apart
         self._tab = ""
+        self._zoom = 100        # percent, of everything on this screen
+        self._turned = 0        # how far the wheel was turned with Ctrl held down
         self._undo: list[dict[str, tuple[Verdict, bool]]] = []
+        self._picked = ""       # the shot the last click changed something for
         self._build_ui()
         self.apply_styles()
 
@@ -113,6 +119,7 @@ class FinalCheckView(theme.ThemedWidget):
         words.setSpacing(2)
         self._headline = self.label(theme.TITLE_PT, bold=True)
         self._subline = self.label(soft=True)
+        self._subline.setWordWrap(True)     # leaves room for larger texts
         words.addWidget(self._headline)
         words.addWidget(self._subline)
         top.addLayout(words, 1)
@@ -223,18 +230,31 @@ class FinalCheckView(theme.ThemedWidget):
         self._tab_hint.setWordWrap(True)
         tabs.addSpacing(6)
         tabs.addWidget(self._tab_hint, 1)
+        tabs.addSpacing(8)
+        self._smaller_btn = self.button("−", theme.style_secondary, "Make everything smaller (Ctrl and −, or Ctrl and the wheel)")
+        self._smaller_btn.setAccessibleName("Make everything smaller")
+        self._smaller_btn.clicked.connect(lambda: self._zoom_step(-1))
+        self._usual_btn = self.button("100%", theme.style_link, "Back to the usual size (Ctrl+0)")
+        self._usual_btn.clicked.connect(lambda: self._choose_zoom(100))
+        self._larger_btn = self.button("+", theme.style_secondary, "Make everything larger (Ctrl and +, or Ctrl and the wheel)")
+        self._larger_btn.setAccessibleName("Make everything larger")
+        self._larger_btn.clicked.connect(lambda: self._zoom_step(1))
+        for button in (self._smaller_btn, self._usual_btn, self._larger_btn):
+            tabs.addWidget(button, 0, Qt.AlignVCenter)
         layout.addLayout(tabs)
 
         self._rows = MomentRows(self._reason, self._is_unsure_moment)
         self._rows.keep_only_requested.connect(self._keep_only)
         self._rows.keep_all_requested.connect(self._keep_all)
         self._rows.compare_requested.connect(self._compare)
+        self._rows.look_requested.connect(self._look)
         self._grid = PhotoGrid(self._reason, self._is_unsure)
         for photos in (self._rows, self._grid):
             photos.toggle_requested.connect(self._toggle)
             photos.verdict_requested.connect(self._decide)
             photos.open_requested.connect(self._open_viewer)
             photos.selection_changed.connect(self._refresh_actions)
+            photos.viewport().installEventFilter(self)      # Ctrl and the wheel
         self._empty = self.label(theme.HEADING_PT, soft=True)
         self._empty.setAlignment(Qt.AlignCenter)
         self._body = QStackedWidget()
@@ -261,10 +281,84 @@ class FinalCheckView(theme.ThemedWidget):
         bottom.addWidget(self._sort_btn)
         layout.addLayout(bottom)
 
-        undo = QShortcut(QKeySequence.Undo, page)
-        undo.setContext(Qt.WidgetWithChildrenShortcut)
-        undo.activated.connect(self.undo_last_change)
+        for keys, action in (
+            ((QKeySequence.Undo,), self.undo_last_change),
+            (("Ctrl++", "Ctrl+="), lambda: self._zoom_step(1)),
+            (("Ctrl+-",), lambda: self._zoom_step(-1)),
+            (("Ctrl+0",), lambda: self._choose_zoom(100)),
+        ):
+            for key in keys:
+                shortcut = QShortcut(QKeySequence(key), page)
+                shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+                shortcut.activated.connect(action)
+        self._check_page = page
         return page
+
+    # ── the size of everything ──
+    def zoom(self) -> int:
+        return self._zoom
+
+    def set_zoom(self, percent: int) -> None:
+        """Pictures, texts and buttons in this size."""
+        self._zoom = min(ZOOMS, key=lambda z: abs(z - percent))
+        self._rows.set_zoom(self._zoom / 100)
+        self._grid.set_zoom(self._zoom / 100)
+        self._zoom_texts()
+        self._usual_btn.setText(f"{self._zoom}%")
+        self._smaller_btn.setEnabled(self._zoom > ZOOMS[0])
+        self._larger_btn.setEnabled(self._zoom < ZOOMS[-1])
+
+    def _zoom_texts(self) -> None:
+        """The buttons and texts around the pictures, as large as chosen but no larger
+        than the window has room for."""
+        for percent in [z for z in reversed(ZOOMS) if z <= self._zoom]:
+            self._text_zoom = percent / 100
+            self._check_page.setFont(theme.zoomed_font(self._text_zoom))
+            self.apply_styles()
+            if percent <= 100 or self._needed_width() <= self.width():
+                break
+        self._set_least_width()
+
+    def _needed_width(self) -> int:
+        """For what is on this screen now. Layouts remember the texts of before until
+        the next round of events, so they are told to look again."""
+        def forget(layout: QLayout) -> None:
+            for place in range(layout.count()):
+                item = layout.itemAt(place)
+                inner = item.layout() or (item.widget().layout() if item.widget() else None)
+                if inner is not None:
+                    forget(inner)
+            layout.invalidate()
+
+        forget(self._pages.layout())
+        return self._pages.minimumSizeHint().width()
+
+    def _set_least_width(self) -> None:
+        """As narrow as in the usual size: larger texts never force the window wider."""
+        self.setMinimumWidth(round(self._needed_width() / max(1.0, self._text_zoom)))
+
+    def _choose_zoom(self, percent: int) -> None:
+        if percent != self._zoom:
+            self.set_zoom(percent)
+            self.zoom_changed.emit(self._zoom)
+            theme.announce(self, f"{self._zoom} percent")
+
+    def _zoom_step(self, step: int) -> None:
+        self._choose_zoom(ZOOMS[max(0, min(len(ZOOMS) - 1, ZOOMS.index(self._zoom) + step))])
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Wheel and event.modifiers() & Qt.ControlModifier:
+            self._turned += event.angleDelta().y()
+            if abs(self._turned) >= 120:
+                self._zoom_step(1 if self._turned > 0 else -1)
+                self._turned = 0
+            return True
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._zoom > 100 and event.size().width() != event.oldSize().width():
+            self._zoom_texts()
 
     def _build_done_page(self) -> QWidget:
         page = QWidget()
@@ -386,7 +480,7 @@ class FinalCheckView(theme.ThemedWidget):
             # An "&" in a name would underline the next letter.
             button = self.button(f"{name.replace('&', '&&')}  {count:,}", theme.style_choice,
                                  f"Show only the photos with {name}. This changes no decision.")
-            theme.style_choice(button)
+            self.apply_style(button)
             button.clicked.connect(lambda _=False, n=name: self._look_at(n))
             self._names_row.addWidget(button)
             self._name_buttons[name] = button
@@ -574,6 +668,10 @@ class FinalCheckView(theme.ThemedWidget):
         self._number.setVisible(self._numbered is not None)
         self._sort_btn.setEnabled(bool(kept or aside))
         self._refresh_actions()
+        if self._text_zoom > 1.0 and self._needed_width() > self.width():
+            self._zoom_texts()      # the numbers have grown
+        else:
+            self._set_least_width()
 
     def _refresh_actions(self) -> None:
         ids = self._list().selected_ids()
@@ -696,7 +794,8 @@ class FinalCheckView(theme.ThemedWidget):
                 photo.verdict, photo.user_override = Verdict.KEEP, True
             elif photo.verdict == Verdict.KEEP:
                 photo.verdict, photo.user_override = Verdict.ARCHIVE, True
-        self._remember(before)
+        if self._remember(before):
+            self._picked = photo_id
 
     def _keep_all(self, moment_id: str) -> None:
         """Keep every shot of a moment, or go back to the best one."""
@@ -717,16 +816,19 @@ class FinalCheckView(theme.ThemedWidget):
             photo.verdict, photo.user_override = verdict, True
         self._remember(before)
 
-    def _remember(self, before: dict[str, tuple[Verdict, bool]]) -> None:
-        """Make a change undoable, redraw it and have it saved."""
+    def _remember(self, before: dict[str, tuple[Verdict, bool]]) -> bool:
+        """Make a change undoable, redraw it and have it saved. Whether there was one."""
+        self._picked = ""
         changed = {i: state for i, state in before.items()
                    if state != (self._by_id[i].verdict, self._by_id[i].user_override)}
         if not changed:
-            return
+            return False
         self._undo.append(changed)
         self._after_change(changed)
+        return True
 
     def undo_last_change(self) -> None:
+        self._picked = ""
         if not self._undo:
             return
         before = self._undo.pop()
@@ -749,6 +851,29 @@ class FinalCheckView(theme.ThemedWidget):
         self.review_state_changed.emit()
 
     # ── looking closer ──
+    def _look(self, photo_id: str) -> None:
+        """A shot was double-clicked: show it large. Looking decides nothing, so what
+        the first of the two clicks changed is taken back."""
+        if self._picked == photo_id:
+            self.undo_last_change()
+        self._open_viewer(photo_id)
+
+    def _keep_text(self, photo: Photo) -> str:
+        """What the main button of the large view says; nothing where it would change nothing."""
+        if self._tab != SHOTS:
+            return "Keep this one instead" if self._can_swap(photo.id) else ""
+        if photo.verdict != Verdict.KEEP:
+            return "Keep this one instead"
+        if any(p.verdict == Verdict.KEEP for p in self._rows.shots_beside(photo.id) if p.id != photo.id):
+            return "Keep only this one"
+        return "" if photo.user_override else "Yes, keep this one"
+
+    def _keep_instead(self, photo: Photo) -> None:
+        if self._tab == SHOTS:
+            self._keep_only(self._rows.shots_beside(photo.id)[0].id, photo.id)
+        else:
+            self._swap(photo.id)
+
     def _open_viewer(self, photo_id: str) -> None:
         photos = self._list().photos()
         start = next((i for i, p in enumerate(photos) if p.id == photo_id), None)
@@ -757,7 +882,8 @@ class FinalCheckView(theme.ThemedWidget):
         viewer = PhotoViewer(photos, start, on_verdict=lambda photo, verdict: self._decide([photo.id], verdict),
                              on_undo=self.undo_last_change, parent=self, reason_for=self._reason,
                              names_for=lambda photo: self._people.get(photo.id, {}),
-                             on_swap=lambda photo: self._swap(photo.id))
+                             on_swap=self._keep_instead, quick=True, swap_text=self._keep_text,
+                             shots_of=(lambda photo: self._rows.shots_beside(photo.id)) if self._tab == SHOTS else None)
         viewer.exec()
         self._list().select(viewer.current_photo().id)
 
