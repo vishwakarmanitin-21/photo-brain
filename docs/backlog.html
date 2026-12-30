@@ -70,9 +70,9 @@
     <li><b>It knows your family by name.</b> It can keep only their photos, or show everything of one person. This works on a PC that has the face-matching file.</li>
     <li><b>Its picks are measured against yours now (30 December 2026).</b> It kept one of your best shots in 29 of 34 groups; by luck it would be about 19.</li>
     <li><b>Tried on a real folder (30 December 2026).</b> In your November folder you changed 6 of 58 groups of similar shots and nothing else, then sorted all 315 files. None was lost.</li>
-    <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Version 0.11.0 has all of it.</li>
+    <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Since version 0.12.0 it is the only screen: the old detailed review is gone, any photo is found by its name, and viewing photos no longer fills the memory.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
-    <li><b>What is left needs Nitin:</b> a yes to removing the old detailed review, and then the public release.</li>
+    <li><b>What is left needs Nitin:</b> the public release: free signing of the program, and screenshots he is happy to show.</li>
   </ul>
 
   <h2>Needs Nitin</h2>
@@ -170,7 +170,10 @@ const ITEMS = [
     id: "UX-33",
     title: "The detailed review is a second, older screen for the same job",
     name: "Remove the detailed review screen",
-    status: "open",
+    shipNote: "Removed in 0.12.0 after Nitin's yes: the screen, its cards, hover preview, second picture store, Delete Marked Now, the grouping setting and the quality numbers (5,700 lines). What was worth keeping moved: Ctrl+F or More > Find a photo by name shows only the photos with a text in their file name, in whichever list they are; F1 lists the keys; Settings opens the log folder. Nothing in the app marks a photo for the Recycle Bin any more; a mark from an older version is loaded as set aside. Not moved, on purpose: filters by faces, quality and event, and the CSV export. Tried on a copy of the November notes and from scan to free space on copies.",
+    shippedBy: "4d0cf1c",
+    shippedAt: "2026-12-30",
+    status: "shipped",
     priority: "P2",
     severity: "Medium",
     category: "ux",
@@ -179,10 +182,29 @@ const ITEMS = [
     plainSummary: "Before PhotoBrain decided by itself, you went through every group by hand on this screen. The final check does that job now.",
     benefit: "One screen to learn, and nothing left that asks you to do the app's work.",
     ifIgnored: "It sits quietly under More. It costs upkeep, and it is a second place where decisions can be made.",
-    nitin: "**Say yes to removing the old detailed review.** You have sorted a folder without it. Claude recommends it.",
-    left: "Waits for Nitin's yes. He used the final check on a real folder on 2026-12-30.",
     summary: "From the review of the whole app that Nitin asked for on 2026-12-30 ('do we need to keep it?'). Since UX-32 the link is under More. Only there: searching by file name, filters by faces, quality and event, the CSV export, and marking a photo straight for the Recycle Bin. Everything else is in the final check. PROPOSED: remove app/ui/review_view.py (1,843 lines) with its tests; keep a small search by file name in the final check if he misses it. The rest of that review: choosing a folder, the scan, the question before sorting and the last page are short already; choosing the same folder again at every start was the one step worth cutting (done in UX-32).",
     files: ["app/ui/review_view.py", "app/ui/main_window.py", "app/ui/final_check_view.py"],
+    createdAt: "2026-12-30",
+    updatedAt: "2026-12-30",
+  },
+  {
+    id: "PERF-14",
+    title: "Every photo viewed large stays in memory until PhotoBrain is closed",
+    name: "Give memory back after viewing photos",
+    shipNote: "Found on Nitin's PC: 3.3 GB in use after half an hour of looking. Closing the large view or Compare only hid the window, with its pictures. All windows now go through one function that frees them. Second cause: numpy and scipy each reserved memory for every processor core, 1.5 GB on 24 cores; one core tells 20,000 faces apart as fast (0.35 s against 0.30 s) with the same answer. Measured on the November folder after scrolling everything, six large views and four comparisons: 1,834 MB before, 333 MB now, and it no longer grows. A test fails if a window is opened any other way.",
+    shippedBy: "7379b74",
+    shippedAt: "2026-12-30",
+    status: "shipped",
+    priority: "P1",
+    severity: "High",
+    category: "perf",
+    kind: "bug",
+    effort: "S (~1 day)",
+    plainSummary: "Each time you opened a photo large, about 115 MB stayed in memory after you closed it.",
+    benefit: "You can look through as many photos as you like, also on a small laptop.",
+    ifIgnored: "A long session slows the whole PC down, and a small laptop runs out of memory.",
+    summary: "PhotoViewer and CompareDialog were children of the main window and never deleted. OpenBLAS reserves about 32 MB per thread, once for numpy and once for scipy.",
+    files: ["app/__init__.py", "app/ui/dialogs.py", "app/ui/photo_viewer.py", "app/ui/compare_dialog.py", "tests/test_memory_perf14.py"],
     createdAt: "2026-12-30",
     updatedAt: "2026-12-30",
   },
@@ -2023,7 +2045,7 @@ const ITEMS = [
   {
     id: "ADOPT-04",
     title: "README has no visuals and the repo has no shopfront",
-    left: "The app shows its version (0.11.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
+    left: "The app shows its version (0.12.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
     name: "A GitHub page people understand, with a download",
     status: "in-progress",
     priority: "P2",
@@ -2491,7 +2513,7 @@ const ITEMS = [
   {
     id: "CLUST-04",
     title: "Real bursts where the camera moved slightly are split into separate \"single photos\" — so the shortlist fills with near-identical frames",
-    progress: "FIRST PART SHIPPED 2026-12-29 (cc02923): WhatsApp pictures have no time, but their names give the order of sending. In 446 of them 14 more repeats are set aside, all right by Claude's eye (the limits were set on the same pictures). MEASURED, NOT BUILT: comparing small details (SIFT) of shots within 20 seconds. On 98 pairs that are both kept, 34 are repeats; it finds 15 of them and wrongly joins 2 pairs. That is about 17 fewer in 448 kept photos, for a slower scan and about 1 mistake in 8. The model of RANK-09 can judge the same thing better, so wait for it. The detailed review still groups by look alone.",
+    progress: "FIRST PART SHIPPED 2026-12-29 (cc02923): WhatsApp pictures have no time, but their names give the order of sending. In 446 of them 14 more repeats are set aside, all right by Claude's eye (the limits were set on the same pictures). MEASURED, NOT BUILT: comparing small details (SIFT) of shots within 20 seconds. On 98 pairs that are both kept, 34 are repeats; it finds 15 of them and wrongly joins 2 pairs. That is about 17 fewer in 448 kept photos, for a slower scan and about 1 mistake in 8. The model of RANK-09 can judge the same thing better, so wait for it.",
     updatedAt: "2026-12-30",
     left: "Repeats among WhatsApp pictures are found now. The rest is about 4 in 100 kept photos. If FEAT-15 brings a picture model, try it here too.",
     name: "Group bursts where the camera moved",
