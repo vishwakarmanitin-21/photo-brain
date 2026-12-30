@@ -69,7 +69,7 @@
     <li><b>It shortlists photos and videos by itself.</b> Screenshots, papers and graphics are listed apart. Nothing moves before your check.</li>
     <li><b>It knows your family by name.</b> It can keep only their photos, or show everything of one person. This works on a PC that has the face-matching file.</li>
     <li><b>Its picks are measured against yours now (30 December 2026).</b> It kept one of your best shots in 29 of 34 groups; by luck it would be about 19. Most of those groups began as Claude's suggestions, so a real folder is the next test.</li>
-    <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, and you can copy instead of move. Version 0.10.0 has all of it.</li>
+    <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Version 0.11.0 has all of it.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
     <li><b>What is left needs Nitin:</b> trying My family on a real folder, and then the public release.</li>
   </ul>
@@ -123,6 +123,48 @@
 //   shippedAt 'YYYY-MM-DD', shippedBy commit, shipNote
 //   anything else (summary, progress, files ...) is shown under "Technical details"
 const ITEMS = [
+  {
+    id: "UX-34",
+    title: "A double-click on a similar shot does not show it large",
+    name: "Double-click opens a photo large",
+    shipNote: "A double-click on any photo of the final check opens it large in its own window. Looking decides nothing: what the first of the two clicks changed is taken back. The large view has buttons (Keep this one instead, Keep this one too, Set this one aside, Previous, Next), no scores and no Delete, and it keeps the zoom from shot to shot within a moment. Tried with real Windows mouse messages and on a copy of the November notes.",
+    shippedBy: "f937925",
+    shippedAt: "2026-12-30",
+    status: "shipped",
+    priority: "P1",
+    severity: "Medium",
+    category: "ux",
+    kind: "bug",
+    effort: "S (~1 day)",
+    plainSummary: "Among similar shots a double-click only picked the photo twice. You could not look closely before deciding.",
+    benefit: "You check eyes and sharpness in full size, and compare the same spot in the next shot.",
+    ifIgnored: "Close calls have to be judged from small pictures.",
+    summary: "Found 2026-12-30 by Nitin in his try-out of 0.10.0 (FEAT-08). The large view was there, but only by Enter or the View large button. In the large view D marked a photo for the Recycle Bin; in the final check it does not any more.",
+    files: ["app/ui/moment_rows.py", "app/ui/photo_viewer.py", "app/ui/final_check_view.py", "tests/test_large_and_zoom_ux34.py"],
+    createdAt: "2026-12-30",
+    updatedAt: "2026-12-30",
+  },
+  {
+    id: "UX-35",
+    title: "The final check has one size for everybody",
+    name: "Zoom for the whole final check",
+    shipNote: "Minus and plus at the top right, Ctrl with the mouse wheel, or Ctrl with + - 0 make pictures, faces, texts and buttons 75 to 200 percent large. The size is remembered. Pictures shown larger than the saved small ones (320 pixels) are loaded from the photos, so they stay sharp; photos that are only in OneDrive keep the small picture. In a narrow window the texts around the pictures grow only as far as they fit. Not covered: the other screens and dialogs.",
+    shippedBy: "f937925",
+    shippedAt: "2026-12-30",
+    status: "shipped",
+    priority: "P2",
+    severity: "Low",
+    category: "ux",
+    kind: "feature",
+    effort: "S (~1 day)",
+    plainSummary: "Pictures and texts could not be made larger or smaller to suit your screen and eyes.",
+    benefit: "See more photos at once, or fewer and larger, without losing sharpness.",
+    ifIgnored: "On a large or very fine screen the pictures look small.",
+    summary: "Asked for by Nitin on 2026-12-30: the whole screen zooms as it is, options and thumbnails included, without losing much quality. MEASURED on the November folder: a screenful of single photos sharp in about half a second at 150 percent; opening takes 0.12 s as before.",
+    files: ["app/ui/final_check_view.py", "app/ui/moment_rows.py", "app/ui/photo_grid.py", "app/ui/close_loader.py", "app/ui/theme.py"],
+    createdAt: "2026-12-30",
+    updatedAt: "2026-12-30",
+  },
   {
     id: "UX-33",
     title: "The detailed review is a second, older screen for the same job",
@@ -1980,7 +2022,7 @@ const ITEMS = [
   {
     id: "ADOPT-04",
     title: "README has no visuals and the repo has no shopfront",
-    left: "The app shows its version (0.10.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
+    left: "The app shows its version (0.11.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
     name: "A GitHub page people understand, with a download",
     status: "in-progress",
     priority: "P2",
