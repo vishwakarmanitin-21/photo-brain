@@ -28,7 +28,7 @@ from app.workers.scan_worker import ScanWorker
 # now find something else in a photo looked at before: then raise ANALYSIS_VERSION. Either
 # way put the new fingerprint here (the failing test prints it).
 _DECIDES = ("clutter.py", "faces.py", "hashing.py", "scoring.py", "sharpness.py", "video.py")
-_FINGERPRINT = (1, "67e5916ae369bf94")
+_FINGERPRINT = (1, "4ac044cf2d733060")
 
 
 def _fingerprint() -> str:

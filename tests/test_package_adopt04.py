@@ -1,4 +1,5 @@
 """ADOPT-04: what goes to others carries its licences, and nothing that is only for this PC."""
+import hashlib
 import os
 import sys
 import tempfile
@@ -25,18 +26,22 @@ class PackageTests(unittest.TestCase):
             licenses.collect()
         self.assertIn("no licence text", str(stopped.exception))
 
-    def test_no_zip_with_what_is_only_for_this_pc(self):
+    def test_the_file_that_tells_people_apart_goes_along_with_its_source(self):
+        text = licenses.collect()
+        self.assertIn("face_recognition_sface_2021dec.onnx", text)
+        self.assertIn("opencv_zoo", text)
+        self.assertIn("Apache License", text.split("mediapipe 0")[1])
+        with open(os.path.join(ROOT, "assets", "models", "face_recognition_sface_2021dec.onnx"), "rb") as file:
+            self.assertEqual("0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+                             hashlib.sha256(file.read()).hexdigest())     # unchanged, as the OpenCV Zoo publishes it
+
+    def test_a_build_without_it_stops(self):
         with tempfile.TemporaryDirectory() as folder:
-            output, archive = os.path.join(folder, "PhotoBrain"), os.path.join(folder, "PhotoBrain.zip")
-            os.makedirs(output)
-            with patch.multiple(build, OUTPUT_DIR=output, DIST_DIR=folder, ZIP_PATH=archive), patch("builtins.print"):
-                private = os.path.join(output, "face_recognition_sface_2021dec.onnx")
-                open(private, "w").close()
-                build.make_zip()
-                self.assertFalse(os.path.exists(archive))
-                os.remove(private)
-                build.make_zip()
-                self.assertTrue(os.path.exists(archive))
+            for name in ("PhotoBrain.exe", "libmediapipe.dll"):
+                open(os.path.join(folder, name), "w").close()
+            with patch.multiple(build, OUTPUT_DIR=folder), patch("builtins.print") as said, self.assertRaises(SystemExit):
+                build.verify()
+        self.assertIn("tells people apart", said.call_args[0][0])
 
     def test_the_privacy_page_says_what_signing_and_the_store_ask_for(self):
         with open(os.path.join(ROOT, "PRIVACY.md"), encoding="utf-8") as file:

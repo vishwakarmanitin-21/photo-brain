@@ -607,7 +607,6 @@ class MainWindowFamilyTests(unittest.TestCase):
         self.assertTrue(view._people_box.isHidden())
 
 
-@unittest.skipUnless(faces.can_match_faces(), "the face-matching model is not on this PC")
 class RealModelTests(unittest.TestCase):
     """The real model on drawn faces: prints line up with faces and don't depend on size."""
 

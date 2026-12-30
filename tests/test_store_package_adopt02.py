@@ -1,15 +1,12 @@
 """ADOPT-02: the Microsoft Store package says what the Store expects."""
 import os
 import sys
-import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
-import build
 import store_package
 
 NS = {"f": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
@@ -42,14 +39,6 @@ class StorePackageTests(unittest.TestCase):
             self.assertIn(f"{name}.scale-100.png", files)
             self.assertIn(f"{name}.scale-200.png", files)
         self.assertEqual(files["Square44x44Logo.targetsize-32_altform-unplated.png"], 32)
-
-    def test_no_store_package_with_what_is_only_for_this_pc(self):
-        with tempfile.TemporaryDirectory() as folder:
-            open(os.path.join(folder, "face_recognition_sface_2021dec.onnx"), "w").close()
-            with patch.multiple(build, OUTPUT_DIR=folder), patch.object(store_package, "make") as make:
-                with self.assertRaises(SystemExit):
-                    build.make_store_package()
-            make.assert_not_called()
 
 
 if __name__ == "__main__":

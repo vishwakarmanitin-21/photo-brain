@@ -1,14 +1,12 @@
 """Build PhotoBrain Desktop into a distributable package.
 
 Usage:
-    venv\\Scripts\\python scripts\\build.py            for this PC
-    venv\\Scripts\\python scripts\\build.py --public   for others
-    venv\\Scripts\\python scripts\\build.py --store    for others, and the Microsoft Store package
+    venv\\Scripts\\python scripts\\build.py            the program
+    venv\\Scripts\\python scripts\\build.py --store    and the Microsoft Store package
 
 Outputs:
     dist/PhotoBrain/           — folder with the executable, all dependencies and their licences
-    dist/PhotoBrain.zip        — zip archive ready for distribution. Not made when the package
-                                 holds the face-matching file: that one can't be given away yet
+    dist/PhotoBrain.zip        — zip archive ready for distribution
     dist/PhotoBrainDesktop_*.msix — with --store: the package for the Microsoft Store
 """
 import os
@@ -58,20 +56,11 @@ def add_licences():
     print(f"Licences written: {licenses.write(OUTPUT_DIR)}")
 
 
-def only_for_this_pc(folder: str) -> list[str]:
-    """Files in the package that must not be given to others (ADOPT-11)."""
-    return [os.path.join(d, f) for d, _, files in os.walk(folder) for f in files if "face_recognition_sface" in f]
-
-
 def make_zip():
     """Create a zip archive for distribution."""
     if not os.path.exists(OUTPUT_DIR):
         print("ERROR: Build output not found. Run build first.")
         sys.exit(1)
-
-    if only_for_this_pc(OUTPUT_DIR):
-        print("No zip made: this package holds the face-matching file and is only for this PC. For others: --public")
-        return
 
     print(f"Creating {ZIP_PATH}...")
     with zipfile.ZipFile(ZIP_PATH, 'w', zipfile.ZIP_DEFLATED) as zf:
@@ -86,8 +75,6 @@ def make_zip():
 
 
 def make_store_package():
-    if only_for_this_pc(OUTPUT_DIR):
-        sys.exit("ERROR: no Store package: the build holds the face-matching file, which is only for this PC")
     store_package.make(OUTPUT_DIR, os.path.join(BUILD_DIR, "store"), DIST_DIR)
 
 
@@ -108,6 +95,11 @@ def verify():
     if not dll_found:
         print("WARNING: libmediapipe.dll not found — mediapipe may not work at runtime")
 
+    # Without it "My family" is silently not offered.
+    if not os.path.exists(os.path.join(OUTPUT_DIR, "_internal", "assets", "models", "face_recognition_sface_2021dec.onnx")):
+        print("ERROR: the file that tells people apart is not in the package")
+        sys.exit(1)
+
     # A missing part doesn't stop the app: it just never finds a face. So ask the finished app itself.
     if subprocess.run([exe_path, "--check"], timeout=120).returncode != 0:
         print("ERROR: the packaged app can't read faces (is something mediapipe needs excluded in the spec?)")
@@ -117,15 +109,12 @@ def verify():
 
 
 if __name__ == "__main__":
-    for_store = "--store" in sys.argv[1:]
-    if for_store or "--public" in sys.argv[1:]:
-        os.environ["PHOTOBRAIN_PUBLIC"] = "1"
     clean()
     build()
     verify()
     add_licences()
     make_zip()
-    if for_store:
+    if "--store" in sys.argv[1:]:
         make_store_package()
     if os.path.exists(ZIP_PATH):
         print("\nDone! Distribute dist/PhotoBrain.zip to users.")

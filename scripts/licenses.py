@@ -46,6 +46,12 @@ Their files lie as separate .dll files in the folder _internal and can be replac
 
 The two files that find faces and read expressions (blaze_face_short_range.tflite and
 face_landmarker.task) are from Google's MediaPipe, under the Apache License 2.0.
+
+The file that tells people apart (face_recognition_sface_2021dec.onnx) is SFace, by Yaoyao Zhong
+and others, as published by the OpenCV Zoo under the Apache License 2.0:
+https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
+
+The text of the Apache License 2.0 is under mediapipe.
 """
 
 

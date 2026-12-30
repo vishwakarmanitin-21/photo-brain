@@ -67,15 +67,15 @@ Create a distributable package that runs without Python installed:
 # Install build tools (one-time)
 venv\Scripts\pip install -r requirements-dev.txt
 
-# Build the application (--public: without what can't be given to others yet)
-venv\Scripts\python scripts\build.py --public
+# Build the application
+venv\Scripts\python scripts\build.py
 ```
 
 This produces:
 - `dist/PhotoBrain/` — folder with `PhotoBrain.exe` and all dependencies
 - `dist/PhotoBrain.zip` — zip archive (~200 MB) ready to share
 
-With `--store` instead of `--public` it also makes `dist/PhotoBrainDesktop_….msix`, the package for the
+With `--store` it also makes `dist/PhotoBrainDesktop_….msix`, the package for the
 Microsoft Store (needs the Windows SDK). It is unsigned: the Store signs it.
 
 **To distribute:** Send the zip file to users. They extract it and run
@@ -136,7 +136,7 @@ A photo that is the only one of its moment but has a fault is always marked *Ple
 
 **What PhotoBrain knows about faces stays on your PC.** It describes faces only after you use *My family*. A description is a list of numbers; no pictures are kept with it. Descriptions are stored in the `.photobrain` folder beside your photos and in your own Windows profile, and the names you give only in your profile; neither is ever in logs or exports. *Name people… → Forget everyone* erases them all.
 
-*My family* needs a face-matching file that is not part of this repository: `face_recognition_sface_2021dec.onnx` from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), saved in `assets/models/`. Without it the choice is hidden and everything else works.
+*My family* tells people apart with SFace, a file from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) under the Apache License 2.0. It is part of PhotoBrain and works offline.
 
 ### 4. Where photos go
 

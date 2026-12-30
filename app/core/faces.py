@@ -135,8 +135,8 @@ def _bundled_model_path(filename: str):
     return path if os.path.isfile(path) else None
 
 
-# The face-matching model is never fetched by the app: the terms of the photos it was
-# trained on are not settled for a public release, so it is not in the repo either.
+# Tells people apart. From the OpenCV Zoo, Apache License 2.0, as they publish it (ADOPT-11). Never fetched
+# by the app: it is in the repo and in the package, and without it "My family" is not offered.
 _MATCHER_FILE = "face_recognition_sface_2021dec.onnx"
 
 
