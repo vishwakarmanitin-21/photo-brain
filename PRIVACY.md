@@ -18,6 +18,8 @@ Faces are only compared if you use "My family". PhotoBrain then turns each face 
 | The people you named, with the numbers for their faces | `%LOCALAPPDATA%\PhotoBrain\people.db`, on your PC only |
 | Settings, such as the window size and the last folder | Your Windows user settings (registry) |
 
+If you installed PhotoBrain from the Microsoft Store, Windows keeps the people and the settings in the app's own private storage instead, on the same PC.
+
 These files are not encrypted by PhotoBrain. Anybody who can open your Windows account, or a photo folder you share or upload, can also open what is stored there. If your photo folder is in OneDrive or a similar service, that service also copies the `.photobrain` folder.
 
 ## Who gets it
@@ -30,7 +32,7 @@ If you run PhotoBrain from its source code and the two files that find faces are
 
 - **The people you named:** People → **Forget everyone…**
 - **What a scan found:** delete the `.photobrain` folder inside your photo folder. Your photos stay.
-- **Everything else:** delete the folder `%LOCALAPPDATA%\PhotoBrain`.
+- **Everything else:** delete the folder `%LOCALAPPDATA%\PhotoBrain`. If you installed PhotoBrain from the Microsoft Store, uninstalling it does this for you.
 
 ## Questions
 

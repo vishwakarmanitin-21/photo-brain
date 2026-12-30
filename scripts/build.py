@@ -3,11 +3,13 @@
 Usage:
     venv\\Scripts\\python scripts\\build.py            for this PC
     venv\\Scripts\\python scripts\\build.py --public   for others
+    venv\\Scripts\\python scripts\\build.py --store    for others, and the Microsoft Store package
 
 Outputs:
     dist/PhotoBrain/           — folder with the executable, all dependencies and their licences
     dist/PhotoBrain.zip        — zip archive ready for distribution. Not made when the package
                                  holds the face-matching file: that one can't be given away yet
+    dist/PhotoBrainDesktop_*.msix — with --store: the package for the Microsoft Store
 """
 import os
 import shutil
@@ -16,6 +18,7 @@ import sys
 import zipfile
 
 import licenses
+import store_package
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(ROOT, "dist")
@@ -82,6 +85,12 @@ def make_zip():
     print(f"Zip created: {ZIP_PATH} ({size_mb:.1f} MB)")
 
 
+def make_store_package():
+    if only_for_this_pc(OUTPUT_DIR):
+        sys.exit("ERROR: no Store package: the build holds the face-matching file, which is only for this PC")
+    store_package.make(OUTPUT_DIR, os.path.join(BUILD_DIR, "store"), DIST_DIR)
+
+
 def verify():
     """Check that critical files exist in the output."""
     exe_path = os.path.join(OUTPUT_DIR, "PhotoBrain.exe")
@@ -108,13 +117,16 @@ def verify():
 
 
 if __name__ == "__main__":
-    if "--public" in sys.argv[1:]:
+    for_store = "--store" in sys.argv[1:]
+    if for_store or "--public" in sys.argv[1:]:
         os.environ["PHOTOBRAIN_PUBLIC"] = "1"
     clean()
     build()
     verify()
     add_licences()
     make_zip()
+    if for_store:
+        make_store_package()
     if os.path.exists(ZIP_PATH):
         print("\nDone! Distribute dist/PhotoBrain.zip to users.")
         print("Users extract the zip and run PhotoBrain/PhotoBrain.exe — no Python needed.")

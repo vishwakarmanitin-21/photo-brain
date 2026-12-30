@@ -75,6 +75,9 @@ This produces:
 - `dist/PhotoBrain/` — folder with `PhotoBrain.exe` and all dependencies
 - `dist/PhotoBrain.zip` — zip archive (~200 MB) ready to share
 
+With `--store` instead of `--public` it also makes `dist/PhotoBrainDesktop_….msix`, the package for the
+Microsoft Store (needs the Windows SDK). It is unsigned: the Store signs it.
+
 **To distribute:** Send the zip file to users. They extract it and run
 `PhotoBrain/PhotoBrain.exe` — no Python installation required. The face
 detection models are bundled, so everything works fully offline. (The
