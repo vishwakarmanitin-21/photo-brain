@@ -75,7 +75,7 @@ class _FaceTile(QWidget):
             painter.drawText(below, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, self._problem)
 
 
-def _around(face: Face, size: QSize) -> QRect:
+def around_face(face: Face, size: QSize) -> QRect:
     """The square of the picture around a face, kept inside it."""
     width, height = size.width(), size.height()
     side = max(face.width * width, face.height * height) * (1 + 2 * _AROUND)
@@ -100,7 +100,7 @@ class _CutTask(QRunnable):
     def run(self):
         image = load_full_image(self.photo.filepath, self.photo.picture_at)
         cuts = [] if image.isNull() else [
-            image.copy(_around(face, image.size())).scaled(
+            image.copy(around_face(face, image.size())).scaled(
                 self.size_px, self.size_px, Qt.KeepAspectRatio, Qt.SmoothTransformation) for face in self.faces]
         try:
             self.relay.done.emit(self.photo.id, cuts)

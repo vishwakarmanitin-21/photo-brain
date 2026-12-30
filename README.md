@@ -112,20 +112,24 @@ The scan pipeline runs in the background with live progress:
 
 ### 3. Final check
 
-PhotoBrain opens on its own result. Nothing has moved yet.
+PhotoBrain opens on its own result: every photo is decided already, and nothing has moved yet. If it looks right, press **Accept and sort**. Every photo is in exactly one list, and the few that PhotoBrain is not sure of stand first in their list, marked *Please check*.
 
-- **Worth a look** — the decisions it is least sure of, each beside the shot it kept instead. Often this is all you need to check.
-- **Keeping** and **Setting aside** — everything else, with the reason under each photo ("Best of its moment", "Better shot kept", "Eyes closed", "Faces blurred"…).
+- **Similar shots** — each moment you photographed more than once, side by side. The kept shot has a green frame and stands first. Click another one to keep that instead; *Keep all* keeps the whole moment. Under each shot stand the faces, cut out large and in the same order, and in a few words what is weaker about it ("Eyes less open", "Faces less sharp", "Much the same"). A red frame marks a face that is better in another shot.
+- **Single photos kept** — photos without a similar one.
+- **Others set aside** — faulty shots, exact copies and, with *My family*, photos without your family. A file that can't be read is here too, not decided.
 - **Not photos** — screenshots, photographed or scanned papers, greetings and other graphics, the least certain first. The list is only there if some were found. They move to `06_NOT_PHOTOS`, because a bill or an ID card can matter. PhotoBrain recognises them by their even areas and strokes, not by reading them, so a colourful greeting or a crumpled paper may be missed.
-- **Whose photos** — *Everyone*, or *My family* to keep only the photos your family is in. The first time, PhotoBrain shows the faces it sees most and asks "Who is this?": click a relation (*Wife*, *Son*, *Mom*…), type a name, or choose *Not family* or *Skip*. You can also just click people without naming them. It recognises them in the next folders, and two looks with the same name (from the side, years apart) become one person. *Name people…* opens this again. Photos are then judged by how *they* look, not by strangers in the crowd. A photo they *may* be in is kept and shown under *Worth a look*, never silently set aside.
-- **Look at** — a button for everybody you named, with the number of photos they are in. Click one to see only that person's photos; it changes no decision, and *Sort my photos* still sorts everything. In the large view the names are in the title, and `F` shows them on the faces.
+
+The button at the top right ("Everyone, balanced") opens these choices:
+
+- **Whose photos** — *Everyone*, or *My family* to keep only the photos your family is in. The first time, PhotoBrain shows the faces it sees most and asks "Who is this?": click a relation (*Wife*, *Son*, *Mom*…), type a name, or choose *Not family* or *Skip*. You can also just click people without naming them. It recognises them in the next folders, and two looks with the same name (from the side, years apart) become one person. *Name people…* opens this again. Photos are then judged by how *they* look, not by strangers in the crowd. A photo they *may* be in is kept and marked *Please check*, never silently set aside.
+- **Look at** — a button for everybody you named, with the number of photos they are in. Click one to see only that person's photos; it changes no decision, and *Accept and sort* still sorts everything. In the large view the names are in the title, and `F` shows them on the faces.
 - **How many to keep** — *Keep more*, *Balanced* or *Only the best*, each showing how many photos it keeps. Your own changes are never overwritten.
 
-Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. **Sort my photos** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back.
+Click a photo's coloured button (or press `K` / `A`) to change it, double-click to view it large. Among similar shots, `Space` or a number keeps that shot instead, `C` compares them large and `Ctrl+Z` takes a change back. **Accept and sort** then moves the kept photos to `03_KEEP` and the rest to `05_SET_ASIDE`. It never deletes anything, and one click puts everything back.
 
 **Videos** are kept, except exact copies, smaller copies (as WhatsApp makes them), those under 2 seconds and those that are black, white or blurred throughout. PhotoBrain does not choose between two different videos. With *My family* it keeps those with somebody of your family in one of the frames it looked at; it can miss somebody seen only briefly. Double-click a video, then press `Space` to play it.
 
- A photo that is the only one of its moment but has a fault, and a file that can't be read, are always shown under *Worth a look*.
+A photo that is the only one of its moment but has a fault is always marked *Please check*.
 
 **What PhotoBrain knows about faces stays on your PC.** It describes faces only after you use *My family*. A description is a list of numbers; no pictures are kept with it. Descriptions are stored in the `.photobrain` folder beside your photos and in your own Windows profile, and the names you give only in your profile; neither is ever in logs or exports. *Name people… → Forget everyone* erases them all.
 
@@ -133,7 +137,7 @@ Click a photo's coloured button (or press `K` / `A`) to change it, double-click 
 
 ### 4. Detailed review (optional)
 
-For going through a folder group by group, open **Detailed review** from the final check. Similar photos are shown in a visual grid:
+For going through a folder group by group, open **More → Detailed review** in the final check. Similar photos are shown in a visual grid:
 
 Each thumbnail shows its decision as a coloured border **and** a corner letter badge (colour-blind safe):
 
@@ -303,6 +307,7 @@ photo-brain/
       hashing.py                # SHA256 + perceptual hash computation
       clustering.py             # Union-Find clustering algorithm
       scoring.py                # Image quality scoring (sharpness + brightness + faces + isolation)
+      moments.py                # Which shots stand side by side, and how they differ
       auto_shortlist.py         # What to keep and what to set aside, and why
       review_rules.py           # How the detailed review filters, sorts and names photos
       arrange.py                # Folders for sorted photos: together, by event, or as they were
@@ -328,6 +333,7 @@ photo-brain/
       setup_view.py             # Home screen / folder selection
       scan_view.py              # Scan progress screen with live stats
       final_check_view.py       # The final check: what is kept and set aside, and why
+      moment_rows.py            # Similar shots side by side, for the final check
       review_view.py            # Detailed review with filters
       photo_card.py             # One photo in the detailed review
       key_guards.py             # Which control gets a key press in the detailed review

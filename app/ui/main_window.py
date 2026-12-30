@@ -178,6 +178,7 @@ class MainWindow(QMainWindow):
         self.review_view.set_zoom(self._settings.zoom(self.review_view.current_zoom()))
 
         self.setup_view.set_with_videos(self._settings.with_videos())
+        self.setup_view.offer_last_folder(self._settings.last_folder())
         self.stack.addWidget(self.setup_view)   # 0
         self.stack.addWidget(self.scan_view)    # 1
         self.stack.addWidget(self.review_view)  # 2
@@ -418,6 +419,7 @@ class MainWindow(QMainWindow):
             amount = Amount(self._settings.amount(Amount.BALANCED.value))
         except ValueError:
             amount = Amount.BALANCED
+        self._settings.save_last_folder(self.source_folder)
         self._decision_view = self.final_check_view
         family = self._family_photos(photos)
         # People were looked for only if the user keeps just their family's photos.

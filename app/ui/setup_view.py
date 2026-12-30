@@ -150,7 +150,7 @@ class SetupView(theme.ThemedWidget):
             ("1. PhotoBrain looks at every photo and video",
              "Focus, light, faces, closed eyes and repeats. Everything stays on this PC."),
             ("2. You check its choices",
-             "It opens on the closest decisions. Change any photo with one click."),
+             "Everything is decided already. Click only where it is wrong, then accept."),
             ("3. Your photos are sorted",
              "Kept photos move to a folder named 03_KEEP and the rest to 05_SET_ASIDE. "
              "Nothing is deleted, and one click puts everything back."),
@@ -211,6 +211,12 @@ class SetupView(theme.ThemedWidget):
         if not drive or drive.startswith("\\\\") or not rest.strip("\\/") or not os.path.isdir(folder):
             return
         self._take_folder(folder)       # the text stays as it is: there may be more to come
+
+    def offer_last_folder(self, folder: str):
+        """Start with the folder worked on last, if it is still there. A network address
+        is left alone: asking for it can take seconds."""
+        if folder and not folder.startswith("\\\\") and has_existing_session(folder):
+            self._set_folder(folder)
 
     def _set_folder(self, folder: str):
         """A folder that was chosen, dropped, or confirmed with Enter."""

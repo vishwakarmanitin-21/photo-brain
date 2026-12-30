@@ -39,6 +39,10 @@ VERDICT_LABEL = {
 
 TITLE_PT, HEADING_PT, BODY_PT, SMALL_PT = 20, 12, 10, 9
 
+# The mark on what the app is not sure of: the only amber on the screen.
+MARK_COLOR, ON_MARK = "#FFD54F", "#1F1F1F"
+_MARK_EDGE, _MARK_EDGE_ON_DARK = "#A66F00", "#FFD54F"
+
 
 class _HighContrast(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwFlags", ctypes.c_uint), ("lpszDefaultScheme", ctypes.c_void_p)]
@@ -71,6 +75,12 @@ def verdict_ink(verdict: Verdict) -> str:
     """A verdict's colour for text and frames on the window, light or dark."""
     dark = QApplication.palette().color(QPalette.Window).lightness() < 128
     return (_VERDICT_ON_DARK if dark else VERDICT_COLOR)[verdict]
+
+
+def mark_edge() -> str:
+    """The frame around what the user should check, light or dark."""
+    dark = QApplication.palette().color(QPalette.Window).lightness() < 128
+    return _MARK_EDGE_ON_DARK if dark else _MARK_EDGE
 
 
 def announce(widget: QWidget, text: str) -> None:
@@ -129,6 +139,18 @@ def style_link(button: QPushButton) -> None:
         "QPushButton:hover { text-decoration: underline; }"
         f"QPushButton:focus {{ border-color: {accent()}; }}"
         f"QPushButton:disabled {{ color: {hairline(QApplication.palette()).name()}; }}")
+
+
+def style_small_link(button: QPushButton) -> None:
+    """An action of one card among many: there when it is looked for."""
+    button.setStyleSheet(
+        f"QPushButton {{ background: transparent; border: none; padding: 4px 5px; color: palette(link); font-size: {SMALL_PT}pt; }}"
+        "QPushButton:hover { text-decoration: underline; }")
+
+
+def style_mark(label: QLabel) -> None:
+    label.setStyleSheet(f"background: {MARK_COLOR}; color: {ON_MARK}; border-radius: 4px; padding: 2px 7px; "
+                        f"font-size: {SMALL_PT}pt; font-weight: 600;")
 
 
 def style_choice(button: QPushButton) -> None:

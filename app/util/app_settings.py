@@ -49,9 +49,17 @@ class AppSettings:
     K_SORT_ARRANGE = "sorting/arrange"
     K_COPY_ARRANGE = "copying/arrange"
     K_COPY_TARGET = "copying/target"
+    K_LAST_FOLDER = "start/last_folder"
 
     def __init__(self, settings: QSettings | None = None):
         self._s = settings or QSettings()
+
+    # ── The folder worked on last ──
+    def save_last_folder(self, folder: str) -> None:
+        self._s.setValue(self.K_LAST_FOLDER, folder)
+
+    def last_folder(self) -> str:
+        return str(self._s.value(self.K_LAST_FOLDER) or "")
 
     # ── Window geometry ──
     def save_geometry(self, data) -> None:

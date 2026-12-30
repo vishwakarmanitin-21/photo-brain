@@ -132,6 +132,7 @@ class ReadableTests(unittest.TestCase):
         yield "detailed review", review
         yield "compare", CompareDialog(photos[:2], image_px=200, note="Only the first eight are shown.",
                                        reasons={p.id: "Sharper" for p in photos})
+        yield "quick compare", CompareDialog(photos[:2], image_px=200, quick=True)
         yield "viewer", PhotoViewer(photos, reason_for=lambda photo: "Eyes closed")
         yield "settings", SettingsDialog()
         yield "sort", ApplyConfirmDialog(3, 2, 1, 1, last_copy_delete_count=1, delete_bytes=5)

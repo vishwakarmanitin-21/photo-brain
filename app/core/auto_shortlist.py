@@ -123,7 +123,7 @@ def find_family_fault(photo: Photo, match: FamilyMatch) -> Optional[str]:
     return None
 
 
-def _is_shown(face: Face) -> bool:
+def is_shown(face: Face) -> bool:
     """Whether a photo really shows this person: not a blur, a covered face or the back of a head."""
     if 0.0 < face.sharpness < _SOFT_FAMILY:
         return False
@@ -333,16 +333,16 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
     main = {p.id: [face for face in p.faces if face.main] for p in judged}
     # Within a moment the scene is the same and the people make the difference. On 109
     # moments picked by eye, judging them by their faces for everyone too, not only for
-    # the family, keeps a good shot in 103 instead of 87 (with _is_shown and the soft
+    # the family, keeps a good shot in 103 instead of 87 (with is_shown and the soft
     # faces below). Those moments were used for tuning: on 20 other bursts it is 15 both
     # ways, and 17 instead of 15 when keeping more. Where people look, read from their
     # eyes, was tried too and made no set better.
     value = score if family is not None else {p.id: judge_people(p, main[p.id]) for p in judged}
     seen = _share_seen(
         judged,
-        {p.id: sum(map(_is_shown, main[p.id] if family is None else family[p.id].faces)) for p in judged},
+        {p.id: sum(map(is_shown, main[p.id] if family is None else family[p.id].faces)) for p in judged},
         rules,
-        {p.id: sum(map(_is_shown, p.faces)) for p in judged} if family is None else {})
+        {p.id: sum(map(is_shown, p.faces)) for p in judged} if family is None else {})
     # Only for choosing within a moment; a photo that is perhaps of the family stays below zero.
     in_moment = {i: v * seen[i] if v > 0.0 else v for i, v in value.items()}
 

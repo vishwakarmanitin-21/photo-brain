@@ -1,7 +1,9 @@
-"""The final check: PhotoBrain has decided on every photo, the user looks it over.
+"""The final check: PhotoBrain has decided on every photo, the user accepts it.
 
-This is the first screen after a scan. It opens on the photos the app is least sure
-about, lets the user change any of them, and sorts the photos only when asked.
+This is the first screen after a scan. Everything is decided already, so doing nothing
+is accepting; the user only clicks where the app is wrong. To see that at a glance,
+similar shots stand side by side with the kept one marked, and what the app is not
+sure of comes first (UX-32). Every photo is in exactly one of the lists.
 Widgets only: deciding is app.core.auto_shortlist, moving files is the main window.
 """
 from collections import Counter
@@ -10,17 +12,19 @@ from typing import Iterable, Mapping, Optional
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from app.core.auto_shortlist import (
-    Amount, Numbered, Suggestion, apply_suggestions, explain, suggest, suggest_number,
+    EXACT_COPY, Amount, Numbered, Suggestion, apply_suggestions, explain, suggest, suggest_number,
 )
 from app.core.family import FamilyMatch
 from app.core.models import Cluster, Face, Photo, Verdict
+from app.core.moments import Moment, describe, group_moments
 from app.ui import theme
 from app.ui.compare_dialog import CompareDialog
 from app.ui.dialogs import _format_bytes
+from app.ui.moment_rows import MomentRows
 from app.ui.photo_grid import PhotoGrid
 from app.ui.photo_viewer import PhotoViewer
 from app.ui.wrap_layout import WrapLayout
@@ -31,20 +35,19 @@ _AMOUNT_TEXT = {
     Amount.BEST: ("Only the best", "Keeps only the strongest shots, at least one from every event"),
 }
 
-CHECK, KEEPING, ASIDE, CLUTTER = "check", "keeping", "aside", "clutter"
+SHOTS, KEEPING, ASIDE, CLUTTER = "shots", "keeping", "aside", "clutter"
 _TAB_TEXT = {
-    CHECK: ("Worth a look", "The closest decisions, each beside the shot that was kept. Click a photo’s coloured button to change it."),
-    KEEPING: ("Keeping", "The photos PhotoBrain would keep. Click Keep on a photo to set it aside instead."),
-    ASIDE: ("Setting aside", "Repeats, copies and weaker shots. They move to a separate folder; nothing is deleted."),
+    SHOTS: ("Similar shots", "Green is kept. If another shot is better, click it."),
+    KEEPING: ("Single photos kept", "No similar shots of these. Click Keep to set one aside instead."),
+    ASIDE: ("Others set aside", "Faulty shots and copies. They go to a separate folder; nothing is deleted."),
     CLUTTER: ("Not photos", "Screenshots, documents and forwarded graphics, the least certain first. They move to a folder "
                             "of their own, 06_NOT_PHOTOS. To keep them all, press Ctrl+A and then K."),
 }
-_ASIDE_FAMILY_HINT = ("Photos without your family, repeats and weaker shots. "
-                      "They move to a separate folder; nothing is deleted.")
+_ASIDE_FAMILY_HINT = "Mostly photos without your family. They go to a separate folder; nothing is deleted."
 _TAB_EMPTY = {
-    CHECK: "Nothing needs a look. Press “Sort my photos” when you are ready.",
-    KEEPING: "No photos are being kept yet.",
-    ASIDE: "No photos are being set aside.",
+    SHOTS: "There are no similar shots to choose from.",
+    KEEPING: "No single photos are being kept.",
+    ASIDE: "No other photos are being set aside.",
     CLUTTER: "You are keeping all of them.",
 }
 
@@ -82,7 +85,10 @@ class FinalCheckView(theme.ThemedWidget):
         self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
         self._same_person: Mapping[str, Mapping[Face, int]] = {}    # by photo, one number per person
         self._person = ""                       # show only this person's photos; "": all
-        self._tab = CHECK
+        self._rows_of: list[Moment] = []        # similar shots, shown side by side
+        self._in_rows: set[str] = set()         # the photos in them
+        self._copies: set[str] = set()          # exact copies of those, listed apart
+        self._tab = ""
         self._undo: list[dict[str, tuple[Verdict, bool]]] = []
         self._build_ui()
         self.apply_styles()
@@ -110,19 +116,33 @@ class FinalCheckView(theme.ThemedWidget):
         words.addWidget(self._headline)
         words.addWidget(self._subline)
         top.addLayout(words, 1)
+        self._choices_btn = self.button("", theme.style_secondary, "Choose whose photos to keep, and how many")
+        self._choices_btn.setCheckable(True)
+        self._choices_btn.toggled.connect(self._show_choices)
+        self._more_btn = self.button("More", theme.style_secondary, "Things you rarely need here")
+        more = QMenu(self._more_btn)
+        more.setToolTipsVisible(True)
+        for text, tip, signal in (
+            ("Copy to a folder…", "Copies the photos you keep, or your family's, to another folder. These stay where they are.",
+             self.copy_requested),
+            ("Detailed review", "Groups, filters and scores for every photo", self.details_requested),
+        ):
+            action = more.addAction(text)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda _=False, s=signal: s.emit())
+        self._undo_sort = more.addAction("Put photos back")
+        self._undo_sort.setToolTip("Move the photos sorted earlier back to where they were")
+        self._undo_sort.triggered.connect(lambda _=False: self.undo_requested.emit())
+        self._more_btn.setMenu(more)
         self._home_btn = self.button("Home", theme.style_link, "Back to choosing a folder. Your choices are saved.")
         self._home_btn.clicked.connect(self.home_requested.emit)
-        self._details_btn = self.button("Detailed review", theme.style_link,
-                                         "Groups, filters and scores for every photo")
-        self._details_btn.clicked.connect(self.details_requested.emit)
-        self._undo_sort_btn = self.button("Put photos back", theme.style_link,
-                                           "Move the photos sorted earlier back to where they were")
-        self._undo_sort_btn.clicked.connect(self.undo_requested.emit)
-        for button in (self._undo_sort_btn, self._details_btn, self._home_btn):
+        for button in (self._choices_btn, self._more_btn, self._home_btn):
             top.addWidget(button, 0, Qt.AlignTop)
         layout.addLayout(top)
 
+        self._choices_box = QWidget()
         choices = WrapLayout(8)
+        self._choices_box.setLayout(choices)
         people = QWidget()
         whose = QHBoxLayout(people)
         whose.setContentsMargins(0, 0, 16, 0)
@@ -186,7 +206,8 @@ class FinalCheckView(theme.ThemedWidget):
         self._name_buttons: dict[str, QPushButton] = {}
         self._names_box.setVisible(False)
         choices.addWidget(self._names_box)
-        layout.addLayout(choices)
+        self._choices_box.setVisible(False)
+        layout.addWidget(self._choices_box)
 
         tabs = QHBoxLayout()
         tabs.setSpacing(0)
@@ -204,44 +225,37 @@ class FinalCheckView(theme.ThemedWidget):
         tabs.addWidget(self._tab_hint, 1)
         layout.addLayout(tabs)
 
-        self._grid = PhotoGrid(self._reason)
-        self._grid.toggle_requested.connect(self._toggle)
-        self._grid.verdict_requested.connect(self._decide)
-        self._grid.open_requested.connect(self._open_viewer)
-        self._grid.compare_requested.connect(self._compare)
-        self._grid.swap_requested.connect(self._swap)
-        self._grid.selection_changed.connect(self._refresh_actions)
+        self._rows = MomentRows(self._reason, self._is_unsure_moment)
+        self._rows.keep_only_requested.connect(self._keep_only)
+        self._rows.keep_all_requested.connect(self._keep_all)
+        self._rows.compare_requested.connect(self._compare)
+        self._grid = PhotoGrid(self._reason, self._is_unsure)
+        for photos in (self._rows, self._grid):
+            photos.toggle_requested.connect(self._toggle)
+            photos.verdict_requested.connect(self._decide)
+            photos.open_requested.connect(self._open_viewer)
+            photos.selection_changed.connect(self._refresh_actions)
         self._empty = self.label(theme.HEADING_PT, soft=True)
         self._empty.setAlignment(Qt.AlignCenter)
         self._body = QStackedWidget()
-        self._body.addWidget(self._grid)
-        self._body.addWidget(self._empty)
+        for widget in (self._rows, self._grid, self._empty):
+            self._body.addWidget(widget)
         layout.addWidget(self._body, 1)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
-        self._open_btn = self.button("View large", theme.style_secondary, "Enter or double-click")
+        self._open_btn = self.button("View large", theme.style_secondary, "See the selected photo large (Enter)")
         self._open_btn.clicked.connect(lambda: self._open_viewer(self._first_selected()))
-        self._compare_btn = self.button("Compare with the kept shot", theme.style_secondary,
-                                         "See both shots side by side (C)")
-        self._compare_btn.clicked.connect(lambda: self._compare(self._first_selected()))
-        self._swap_btn = self.button("Keep this one instead", theme.style_secondary,
-                                      "Keeps this shot and sets the kept one of its moment aside (S)")
-        self._swap_btn.clicked.connect(lambda: self._swap(self._first_selected()))
         self._undo_btn = self.button("Undo", theme.style_secondary, "Undo your last change (Ctrl+Z)")
         self._undo_btn.clicked.connect(self.undo_last_change)
         self._selection_label = self.label(theme.SMALL_PT, soft=True)
         self._selection_label.setWordWrap(True)
         self._selection_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)    # gives way in a narrow window
-        for widget in (self._open_btn, self._compare_btn, self._swap_btn, self._undo_btn):
+        for widget in (self._open_btn, self._undo_btn):
             bottom.addWidget(widget)
         bottom.addSpacing(6)
         bottom.addWidget(self._selection_label, 1)
-        self._copy_btn = self.button("Copy to a folder…", theme.style_secondary,
-                                      "Copies the photos you keep, or your family's, to another folder. These stay where they are.")
-        self._copy_btn.clicked.connect(self.copy_requested.emit)
-        bottom.addWidget(self._copy_btn)
-        self._sort_btn = self.button("Sort my photos", theme.style_primary,
+        self._sort_btn = self.button("Accept and sort", theme.style_primary,
                                       "Moves the photos into folders. You can put them back afterwards.")
         self._sort_btn.clicked.connect(self.apply_requested.emit)
         bottom.addWidget(self._sort_btn)
@@ -311,11 +325,12 @@ class FinalCheckView(theme.ThemedWidget):
         self._numbered = suggest_number(self._photos, self._number.value(), family) if count else None
         self._find_moments()
         self._undo.clear()
-        self._undo_sort_btn.setVisible(can_undo)
+        self._undo_sort.setVisible(can_undo)
         self._show_whose()
         if not same_folder:
-            self._tab = CHECK
+            self._tab = ""
         self._grid.forget_pictures()
+        self._rows.forget_pictures()
         apply_suggestions(self._pending, self.suggestions())
 
         moving = any(p.verdict != Verdict.REVIEW for p in self._pending)
@@ -324,8 +339,8 @@ class FinalCheckView(theme.ThemedWidget):
             theme.announce(self, f"{self._done_title.text()}. {self._done_text.text()}")
             return
         self._pages.setCurrentIndex(0)
-        self._show_tab(self._tab if self._tab != CHECK else self._first_tab())
-        self._grid.setFocus()
+        self._show_tab(self._tab or self._first_tab())
+        self._list().setFocus()
         theme.announce(self, f"{self._headline.text()}. {self._subline.text()}")
 
     def offer_family(self, possible: bool, nobody_recognised: bool = False) -> None:
@@ -334,10 +349,13 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_box.setVisible(possible)
         self._people_note.setText("Nobody from your family was recognised here." if nobody_recognised else "")
         self._people_note.setVisible(nobody_recognised)
+        if nobody_recognised:
+            self._choices_btn.setChecked(True)      # or the note would not be seen
 
     def tell_apart(self, numbers: Mapping[str, Mapping[Face, int]]) -> None:
         """By photo, a number for each face that is the same in all photos of one person."""
         self._same_person = numbers
+        self._rows.know_people(self._people, numbers)
 
     def set_family(self, family: Optional[Mapping[str, FamilyMatch]],
                    people: Optional[Mapping[str, Mapping[Face, str]]] = None) -> None:
@@ -357,6 +375,7 @@ class FinalCheckView(theme.ThemedWidget):
     def _show_people(self, people: Optional[Mapping[str, Mapping[Face, str]]]) -> None:
         """A button for everybody known by name here, most seen first."""
         self._people = people or {}
+        self._rows.know_people(self._people, self._same_person)
         seen = Counter(name for photo in self._pending for name in set(self._people.get(photo.id, {}).values()))
         for button in self._name_buttons.values():
             self._stylers.pop(button, None)
@@ -381,7 +400,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._person = "" if name == self._person else name
         self._mark_person()
         shown = self._tab if not self._person or self._in_view(self._tab) else next(
-            (tab for tab in (KEEPING, ASIDE, CLUTTER) if self._in_view(tab)), self._tab)
+            (tab for tab in _TAB_TEXT if self._in_view(tab)), self._tab)
         self._show_tab(shown)
 
     def _mark_person(self) -> None:
@@ -403,6 +422,9 @@ class FinalCheckView(theme.ThemedWidget):
         """Forget the folder, so the next one starts at the first tab."""
         self._photos, self._pending, self._clusters, self._by_id = [], [], [], {}
         self._person = ""
+        self._rows_of, self._in_rows = [], set()
+        self._rows.set_moments([])
+        self._rows.forget_pictures()
         self._grid.set_photos([])
         self._grid.forget_pictures()
 
@@ -432,60 +454,79 @@ class FinalCheckView(theme.ThemedWidget):
         return self._clusters
 
     def shown_photos(self) -> list[Photo]:
-        return self._grid.photos()
+        return self._list().photos()
 
     def amount(self) -> Amount:
         return self._amount
 
     def on_thumb_ready(self, photo_id: str, _path: str) -> None:
-        self._grid.picture_changed(photo_id)
+        self._list().picture_changed(photo_id)
 
     # ── what is shown ──
     def suggestions(self) -> dict[str, Suggestion]:
         return self._numbered.suggestions if self._numbered is not None else self._by_amount.get(self._amount, {})
 
+    def _list(self):
+        """What is on screen: the rows of similar shots, or the grid of single photos."""
+        return self._rows if self._tab == SHOTS else self._grid
+
     def _reason(self, photo: Photo) -> str:
-        return explain(photo, self.suggestions().get(photo.id))
+        suggestion = self.suggestions().get(photo.id)
+        reason = explain(photo, suggestion)
+        if suggestion is None or reason != suggestion.reason:
+            return reason
+        if photo.id in self._copies:
+            return EXACT_COPY
+        return describe(photo, suggestion, self._by_id.get(suggestion.better_photo_id or ""), self._family)
+
+    def _is_unsure(self, photo: Photo) -> bool:
+        """Whether the user should look: the app is not sure and they have not decided."""
+        return self.suggestions()[photo.id].check and not photo.user_override and photo.id not in self._copies
+
+    @staticmethod
+    def _is_unsure_moment(moment: Moment) -> bool:
+        return moment.unsure and not any(p.user_override for p in moment.shots)
+
+    def _to_check(self, tab: str) -> int:
+        if tab == SHOTS:
+            return sum(map(self._is_unsure_moment, self._moments_in_view()))
+        return sum(map(self._is_unsure, self._in_view(tab)))
 
     def _first_tab(self) -> str:
         """Where the user's look is needed most."""
-        return next((tab for tab in (CHECK, CLUTTER) if self._in_tab(tab)), KEEPING)
+        return next((tab for tab in _TAB_TEXT if self._to_check(tab)),
+                    next((tab for tab in (SHOTS, CLUTTER) if self._in_tab(tab)), KEEPING))
 
     def _is_clutter(self, photo: Photo) -> bool:
         return self.suggestions()[photo.id].clutter
 
     def _in_tab(self, tab: str) -> list[Photo]:
+        """The photos of a list. Every photo is in exactly one."""
+        if tab == SHOTS:
+            return [p for m in self._rows_of for p in m.shots]
+        alone = [p for p in self._pending if p.id not in self._in_rows]
         if tab == KEEPING:
-            return [p for p in self._pending if p.verdict == Verdict.KEEP]
-        if tab in (ASIDE, CLUTTER):
-            found = [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)
-                     and self._is_clutter(p) == (tab == CLUTTER)]
-            return sorted(found, key=lambda p: (p.clutter, p.filepath)) if tab == CLUTTER else found
-        suggestions = self.suggestions()
-        return [p for p in self._pending if not p.user_override and suggestions[p.id].check]
+            found = [p for p in alone if p.verdict == Verdict.KEEP]
+        else:
+            found = [p for p in alone if p.verdict != Verdict.KEEP and self._is_clutter(p) == (tab == CLUTTER)]
+        if tab == CLUTTER:
+            return sorted(found, key=lambda p: (p.clutter, p.filepath))
+        return sorted(found, key=lambda p: not self._is_unsure(p))
+
+    def _shows_person(self, photo: Photo) -> bool:
+        return not self._person or self._person in self._people.get(photo.id, {}).values()
 
     def _in_view(self, tab: str) -> list[Photo]:
-        """The photos of a tab that are shown: all, or those of one person."""
-        photos = self._in_tab(tab)
-        if not self._person:
-            return photos
-        return [p for p in photos if self._person in self._people.get(p.id, {}).values()]
+        """The photos of a list that are shown: all, or those of one person."""
+        if tab == SHOTS:
+            return [p for m in self._moments_in_view() for p in m.shots]
+        return [p for p in self._in_tab(tab) if self._shows_person(p)]
 
-    def _beside_kept(self, photos: list[Photo]) -> list[Photo]:
-        """Put the shot that was kept in front of the ones that nearly were."""
-        by_kept: dict[str, list[Photo]] = {}
-        for photo in photos:
-            better = self._better(photo.id)
-            by_kept.setdefault((better or photo).id, []).append(photo)
-        shown = []
-        for kept_id, close in by_kept.items():
-            if close[0].id != kept_id and self._by_id[kept_id] not in close:
-                shown.append(self._by_id[kept_id])
-            shown.extend(close)
-        return shown
+    def _moments_in_view(self) -> list[Moment]:
+        return [m for m in self._rows_of if any(map(self._shows_person, m.shots))]
 
     def _show_tab(self, tab: str) -> None:
-        """Fill the grid. Photos the user changes stay put until the next time."""
+        """Fill the list. Photos the user changes stay put until the next time."""
         self._tab = tab
         self._tab_buttons[tab].setChecked(True)
         self._tab_hint.setText(
@@ -493,25 +534,36 @@ class FinalCheckView(theme.ThemedWidget):
             "“Sort my photos” always sorts everything." if self._person
             else _ASIDE_FAMILY_HINT if tab == ASIDE and self.only_family() else _TAB_TEXT[tab][1])
         photos = self._in_view(tab)
-        if tab == CHECK:
-            photos = self._beside_kept(photos)
-        self._grid.set_photos(photos)
+        if tab == SHOTS:
+            self._rows.set_moments(self._moments_in_view())
+        else:
+            self._grid.set_photos(photos)
         self._empty.setText(f"No photos of {self._person} here." if self._person else _TAB_EMPTY[tab])
-        self._body.setCurrentIndex(0 if photos else 1)
+        self._body.setCurrentWidget(self._list() if photos else self._empty)
         self._refresh_counts()
 
     def _refresh_counts(self) -> None:
         kept = [p for p in self._pending if p.verdict == Verdict.KEEP]
-        aside = self._in_tab(ASIDE) + self._in_tab(CLUTTER)
+        aside = [p for p in self._pending if p.verdict in (Verdict.ARCHIVE, Verdict.DELETE)]
         left = len(self._pending) - len(kept) - len(aside)
         self._headline.setText(f"Keeping {len(kept):,} of {self._everything(len(self._pending))}")
-        parts = [f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
+        checks = {tab: self._to_check(tab) for tab in _TAB_TEXT}
+        look = sum(checks.values())
+        parts = [f"{look:,} {'is' if look == 1 else 'are'} worth a quick look, the rest is decided" if look
+                 else "Everything is decided. Accept it, or change what you like",
+                 f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
         if left:
             parts.append(f"{left:,} not decided, staying where {'it is' if left == 1 else 'they are'}")
-        self._subline.setText(" · ".join(parts) + f". Nothing has moved yet.{self._number_note()}")
+        self._subline.setText("  ·  ".join(parts) + f"  ·  Nothing has moved yet.{self._number_note()}")
         for tab, button in self._tab_buttons.items():
-            button.setText(f"{_TAB_TEXT[tab][0]}  {len(self._in_view(tab)):,}")
+            count = len(self._moments_in_view()) if tab == SHOTS else len(self._in_view(tab))
+            check = f"  ·  {checks[tab]:,} to check" if checks[tab] else ""
+            button.setText(f"{_TAB_TEXT[tab][0]}  {count:,}{check}")
+        self._tab_buttons[SHOTS].setVisible(bool(self._rows_of))
         self._tab_buttons[CLUTTER].setVisible(any(self._is_clutter(p) for p in self._pending))
+        amount = f"best {self._number.value():,}" if self._numbered is not None else _AMOUNT_TEXT[self._amount][0]
+        whose = "My family" if self.only_family() else "Everyone"
+        self._choices_btn.setText(f"{whose}, {amount.lower() if self._numbered is None else amount}  ▾")
         for amount, button in self._amount_buttons.items():
             suggestions = self._by_amount.get(amount, {})
             keeps = sum((p.verdict if p.user_override else suggestions[p.id].verdict) == Verdict.KEEP
@@ -524,19 +576,23 @@ class FinalCheckView(theme.ThemedWidget):
         self._refresh_actions()
 
     def _refresh_actions(self) -> None:
-        ids = self._grid.selected_ids()
+        ids = self._list().selected_ids()
         self._open_btn.setEnabled(bool(ids))
-        self._compare_btn.setEnabled(len(ids) == 1 and self._better(ids[0]) is not None)
-        self._swap_btn.setEnabled(len(ids) == 1 and self._can_swap(ids[0]) is not None)
         self._undo_btn.setEnabled(bool(self._undo))
         if len(ids) > 1:
             text = f"{len(ids):,} selected. K keeps, A sets aside."
+        elif ids and self._tab == SHOTS:
+            text = f"{self._by_id[ids[0]].filename}. Down arrow: next moment. 1 to 9: keep that shot. K keeps it too, A sets it aside."
         elif ids:
-            swap = " S keeps it instead of the kept shot." if self._swap_btn.isEnabled() else ""
-            text = f"{self._by_id[ids[0]].filename}. K keeps, A sets aside.{swap}"
+            text = f"{self._by_id[ids[0]].filename}. K keeps, A sets aside."
+        elif self._tab == SHOTS:
+            text = "Change only what looks wrong, then accept."
         else:
             text = "Click a photo to select it, double-click to view it large."
         self._selection_label.setText(text)
+
+    def _show_choices(self, on: bool) -> None:
+        self._choices_box.setVisible(on)
 
     def _has_videos(self) -> bool:
         return any(p.is_video for p in self._photos)
@@ -545,7 +601,7 @@ class FinalCheckView(theme.ThemedWidget):
         return f"{n:,} photos and videos" if n > 1 and self._has_videos() else _count(n)
 
     def _first_selected(self) -> str:
-        ids = self._grid.selected_ids()
+        ids = self._list().selected_ids()
         return ids[0] if ids else ""
 
     def _find_moments(self) -> None:
@@ -553,6 +609,9 @@ class FinalCheckView(theme.ThemedWidget):
         for photo_id, suggestion in self.suggestions().items():
             if suggestion.better_photo_id:
                 self._moments.setdefault(suggestion.better_photo_id, []).append(photo_id)
+        self._rows_of = group_moments(self._pending, self.suggestions())
+        self._in_rows = {p.id for m in self._rows_of for p in m.shots}
+        self._copies = {p.id for m in self._rows_of for p in m.copies}
 
     def _better(self, photo_id: str) -> Optional[Photo]:
         """The shot kept instead of this one: the app's pick, or the one the user chose over it."""
@@ -627,6 +686,26 @@ class FinalCheckView(theme.ThemedWidget):
             photo.verdict, photo.user_override = verdict, True
         self._remember(before)
 
+    def _keep_only(self, moment_id: str, photo_id: str) -> None:
+        """Keep this shot of a moment and no other, as one change. On the shot that is
+        kept already it says that the choice is right."""
+        moment = next(m for m in self._rows_of if m.id == moment_id)
+        before = {p.id: (p.verdict, p.user_override) for p in moment.shots}
+        for photo in moment.shots:
+            if photo.id == photo_id:
+                photo.verdict, photo.user_override = Verdict.KEEP, True
+            elif photo.verdict == Verdict.KEEP:
+                photo.verdict, photo.user_override = Verdict.ARCHIVE, True
+        self._remember(before)
+
+    def _keep_all(self, moment_id: str) -> None:
+        """Keep every shot of a moment, or go back to the best one."""
+        moment = next(m for m in self._rows_of if m.id == moment_id)
+        if all(p.verdict == Verdict.KEEP for p in moment.shots):
+            self._keep_only(moment_id, moment_id)
+        else:
+            self._decide([p.id for p in moment.shots], Verdict.KEEP)
+
     def _swap(self, photo_id: str) -> None:
         """Keep this shot instead of the one kept for its moment, as one change."""
         better = self._can_swap(photo_id)
@@ -661,7 +740,7 @@ class FinalCheckView(theme.ThemedWidget):
 
     def _after_change(self, ids: Iterable[str]) -> None:
         for photo_id in ids:
-            self._grid.refresh(photo_id)
+            self._list().refresh(photo_id)
         self._refresh_counts()
         changed = [self._by_id[i] for i in ids]
         what = changed[0].filename if len(changed) == 1 else _count(len(changed))
@@ -671,7 +750,7 @@ class FinalCheckView(theme.ThemedWidget):
 
     # ── looking closer ──
     def _open_viewer(self, photo_id: str) -> None:
-        photos = self._grid.photos()
+        photos = self._list().photos()
         start = next((i for i, p in enumerate(photos) if p.id == photo_id), None)
         if start is None:
             return
@@ -680,14 +759,11 @@ class FinalCheckView(theme.ThemedWidget):
                              names_for=lambda photo: self._people.get(photo.id, {}),
                              on_swap=lambda photo: self._swap(photo.id))
         viewer.exec()
-        self._grid.select(viewer.current_photo().id)
+        self._list().select(viewer.current_photo().id)
 
-    def _compare(self, photo_id: str) -> None:
-        better = self._better(photo_id)
-        if better is None:
-            return
-        pair = [better, self._by_id[photo_id]]
-        before = {p.id: (p.verdict, p.user_override) for p in pair}
-        CompareDialog(pair, self, reasons={p.id: self._reason(p) for p in pair}, names=self._people,
-                      groups=self._same_person).exec()
+    def _compare(self, photo_ids: list[str]) -> None:
+        photos = [self._by_id[i] for i in photo_ids]
+        before = {p.id: (p.verdict, p.user_override) for p in photos}
+        CompareDialog(photos, self, reasons={p.id: self._reason(p) for p in photos}, names=self._people,
+                      groups=self._same_person, quick=True).exec()
         self._remember(before)

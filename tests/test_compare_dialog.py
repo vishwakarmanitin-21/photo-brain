@@ -5,7 +5,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton
 
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
@@ -73,6 +73,41 @@ class CompareIntegrationTests(unittest.TestCase):
             # And it's a single Ctrl+Z away from being undone.
             rv._undo_verdict()
             self.assertEqual(Verdict.KEEP, photos[1].verdict)
+
+
+class QuickCompareTests(unittest.TestCase):
+    """From the final check: one click chooses and closes, nothing can be deleted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _dialog(self):
+        folder = self.enterContext(photo_folder())
+        photos = [_photo(folder, "a", 0.9), _photo(folder, "b", 0.5)]
+        photos[0].verdict, photos[1].verdict = Verdict.KEEP, Verdict.ARCHIVE
+        dialog = CompareDialog(photos, image_px=100, quick=True)
+        self.addCleanup(dialog.deleteLater)
+        return dialog, photos
+
+    def test_choosing_closes_the_window(self):
+        dialog, photos = self._dialog()
+        dialog._panels[1]._only_btn.click()
+        self.assertEqual(QDialog.Accepted, dialog.result())
+        self.assertEqual([Verdict.ARCHIVE, Verdict.KEEP], [p.verdict for p in photos])
+
+    def test_keep_both(self):
+        dialog, photos = self._dialog()
+        also = dialog._panels[1]._also_btn
+        self.assertEqual("Keep this one too", also.text())
+        also.click()
+        self.assertEqual([Verdict.KEEP, Verdict.KEEP], [p.verdict for p in photos])
+        self.assertEqual("Set aside", also.text())
+
+    def test_no_delete_and_no_scores(self):
+        dialog, _photos = self._dialog()
+        self.assertFalse([b for b in dialog.findChildren(QPushButton) if b.text() == "Delete"])
+        self.assertFalse([t for t in dialog.findChildren(QLabel) if "Quality" in t.text()])
 
 
 if __name__ == "__main__":

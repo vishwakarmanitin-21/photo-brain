@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemD
 
 from app.core.models import Photo, Verdict
 from app.core.video import length_text
-from app.ui.theme import BODY_PT, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, accent, hairline, muted
+from app.ui.theme import BODY_PT, MARK_COLOR, ON_MARK, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, accent, hairline, muted
 
 PhotoRole = Qt.UserRole + 1
 
@@ -93,11 +93,12 @@ class ThumbLoader(QObject):
 
 
 class PhotoListModel(QAbstractListModel):
-    def __init__(self, reason_of: Callable[[Photo], str], parent=None):
+    def __init__(self, reason_of: Callable[[Photo], str], is_unsure: Callable[[Photo], bool], parent=None):
         super().__init__(parent)
         self._photos: list[Photo] = []
         self._row_of: dict[str, int] = {}
         self._reason_of = reason_of
+        self.is_unsure = is_unsure
 
     def set_photos(self, photos: list[Photo]) -> None:
         self.beginResetModel()
@@ -131,7 +132,7 @@ class PhotoListModel(QAbstractListModel):
             return photo
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
             kind = f"video of {length_text(photo.duration)}, " if photo.is_video else ""
-            return f"{photo.filename}, {kind}{VERDICT_LABEL[photo.verdict]}, {self._reason_of(photo)}"
+            return f"{photo.filename}, {kind}{VERDICT_LABEL[photo.verdict]}, {self._reason_of(photo)}{', please check' if self.is_unsure(photo) else ''}"
         if role == Qt.ToolTipRole:
             return f"{photo.filename}\n{self._reason_of(photo)}"
         return None
@@ -207,6 +208,8 @@ class PhotoTileDelegate(QStyledItemDelegate):
 
         if photo.is_video:
             self._paint_length(painter, target, photo)
+        if index.model().is_unsure(photo):
+            self._paint_mark(painter, picture_area)
 
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(VERDICT_COLOR[photo.verdict]))
@@ -226,6 +229,17 @@ class PhotoTileDelegate(QStyledItemDelegate):
         painter.drawText(reason_area, Qt.AlignLeft | Qt.AlignVCenter, self._body_metrics.elidedText(
             index.model().reason(photo), Qt.ElideRight, reason_area.width()))
         painter.restore()
+
+    def _paint_mark(self, painter: QPainter, picture: QRect) -> None:
+        text = "Please check"
+        size = QSize(self._button_metrics.horizontalAdvance(text) + 14, self._button_metrics.height() + 6)
+        badge = QRect(picture.topLeft(), size)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(MARK_COLOR))
+        painter.drawRoundedRect(badge, 4, 4)
+        painter.setPen(QColor(ON_MARK))
+        painter.setFont(self._button_font)
+        painter.drawText(badge, Qt.AlignCenter, text)
 
     def _paint_length(self, painter: QPainter, picture: QRect, photo: Photo) -> None:
         """A play sign and how long the video is, over the corner of its picture."""
@@ -262,16 +276,15 @@ class PhotoGrid(QListView):
     toggle_requested = Signal(list)             # photo ids
     verdict_requested = Signal(list, object)    # photo ids, Verdict
     open_requested = Signal(str)
-    compare_requested = Signal(str)
-    swap_requested = Signal(str)                # keep this one instead of the kept shot
     selection_changed = Signal()
 
     _KEYS = {Qt.Key_K: Verdict.KEEP, Qt.Key_A: Verdict.ARCHIVE}
 
-    def __init__(self, reason_of: Callable[[Photo], str], parent=None):
+    def __init__(self, reason_of: Callable[[Photo], str], is_unsure: Callable[[Photo], bool] = lambda photo: False,
+                 parent=None):
         super().__init__(parent)
         self._loader = ThumbLoader(self)
-        self._model = PhotoListModel(reason_of, self)
+        self._model = PhotoListModel(reason_of, is_unsure, self)
         self._tiles = PhotoTileDelegate(self._loader, self)
         self.setModel(self._model)
         self.setItemDelegate(self._tiles)
@@ -366,9 +379,5 @@ class PhotoGrid(QListView):
             self.toggle_requested.emit(ids)
         elif ids and plain and event.key() in (Qt.Key_Return, Qt.Key_Enter):
             self.open_requested.emit(ids[0])
-        elif ids and plain and event.key() == Qt.Key_C:
-            self.compare_requested.emit(ids[0])
-        elif len(ids) == 1 and plain and event.key() == Qt.Key_S:
-            self.swap_requested.emit(ids[0])
         else:
             super().keyPressEvent(event)

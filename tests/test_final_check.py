@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.auto_shortlist import Amount
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.dialogs import run_with_progress
-from app.ui.final_check_view import ASIDE, CHECK, KEEPING, FinalCheckView
+from app.ui.final_check_view import ASIDE, KEEPING, SHOTS, FinalCheckView
 from app.ui.review_view import ReviewView
 
 START = datetime(2026, 11, 30, 10, 0, 0)
@@ -55,12 +55,12 @@ class FinalCheckTests(unittest.TestCase):
     def _shown(self, view):
         return [p.id for p in view.shown_photos()]
 
-    def test_opens_on_the_close_calls_beside_the_kept_shot(self):
+    def test_opens_on_similar_shots_with_the_kept_one_first(self):
         view = self._view()
-        self.assertEqual(["best", "close"], self._shown(view))
+        self.assertEqual(["best", "close", "weak"], self._shown(view))
         self.assertIn("Keeping 2 of 4 photos", view._headline.text())
         self.assertIn("Nothing has moved yet", view._subline.text())
-        self.assertIn("1", view._tab_buttons[CHECK].text())    # the kept shot is not itself to check
+        self.assertEqual("Similar shots  1  ·  1 to check", view._tab_buttons[SHOTS].text())
 
     def test_opens_on_the_kept_ones_when_nothing_is_close(self):
         view = self._view([_photo("a", 0), _photo("b", 900)])
@@ -69,10 +69,8 @@ class FinalCheckTests(unittest.TestCase):
 
     def test_changing_a_photo_counts_and_stays_in_place(self):
         view = self._view()
-        view._show_tab(ASIDE)
-        self.assertEqual(["close", "weak"], self._shown(view))
         view._toggle(["weak"])
-        self.assertEqual(["close", "weak"], self._shown(view))     # doesn't jump away under the mouse
+        self.assertEqual(["best", "close", "weak"], self._shown(view))     # doesn't jump away under the mouse
         self.assertIn("Keeping 3 of 4", view._headline.text())
         self.assertEqual((Verdict.KEEP, True), (self.photos["weak"].verdict, self.photos["weak"].user_override))
         self.assertEqual("Your choice", view._reason(self.photos["weak"]))
@@ -114,8 +112,8 @@ class FinalCheckTests(unittest.TestCase):
         self.assertEqual({Verdict.KEEP}, {self.photos[i].verdict for i in ("best", "weak")})
 
     def test_mouse_and_keyboard(self):
-        view = self._view()
-        view._show_tab(ASIDE)
+        view = self._view([_photo("close", 0, brightness=5.0, sharpness=1.0, score=0.05), _photo("later", 900)])
+        self.assertEqual(ASIDE, view._tab)      # the only photo to check
         self.app.processEvents()
         grid = view._grid
         tile = grid.visualRect(grid.model().index(0))
@@ -155,8 +153,9 @@ class FinalCheckTests(unittest.TestCase):
 
     def test_unreadable_photo_is_shown_and_stays(self):
         view = self._view(_library() + [_photo("dead", 2000, 0.0, sharpness=0.0, brightness=0.0)])
-        self.assertIn("dead", self._shown(view))
         self.assertIn("1 not decided", view._subline.text())
+        view._show_tab(ASIDE)
+        self.assertEqual(["dead"], self._shown(view))
 
     def test_ten_thousand_photos_open_and_change_quickly(self):
         photos = [_photo(f"p{i:05}", i * 7, 0.4 + (i * 7919 % 500) / 1000) for i in range(10_000)]

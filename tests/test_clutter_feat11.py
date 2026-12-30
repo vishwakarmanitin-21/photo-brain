@@ -18,7 +18,7 @@ from app.core.pipeline import AnalysisOptions, analyze
 from app.core.scanner import collect_files
 from app.core.session_store import SessionStore
 from app.ui.dialogs import ApplyConfirmDialog
-from app.ui.final_check_view import CHECK, CLUTTER, ASIDE, KEEPING, FinalCheckView
+from app.ui.final_check_view import CLUTTER, ASIDE, KEEPING, FinalCheckView
 
 _app = QApplication.instance() or QApplication([])
 
@@ -137,7 +137,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(["card", "bill"], [p.id for p in self.view.shown_photos()])
         self.assertFalse(self.view._tab_buttons[CLUTTER].isHidden())
         self.assertEqual("Not photos  2", self.view._tab_buttons[CLUTTER].text())
-        self.assertEqual("Setting aside  0", self.view._tab_buttons[ASIDE].text())
+        self.assertEqual("Others set aside  0", self.view._tab_buttons[ASIDE].text())
         self.assertIn("2 set aside", self.view._subline.text())
 
     def test_keeping_one_moves_it_to_the_kept(self):
@@ -151,7 +151,7 @@ class ScreenTests(unittest.TestCase):
     def test_no_list_without_any(self):
         self.load(_photo("beach"), _photo("pocket", brightness=5.0, sharpness=1.0, quality_score=0.05))
         self.assertTrue(self.view._tab_buttons[CLUTTER].isHidden())
-        self.assertEqual(CHECK, self.view._tab)
+        self.assertEqual(ASIDE, self.view._tab)     # the dark one is the only shot of its moment: worth a look
 
     def test_the_question_before_sorting_says_where_they_go(self):
         def words(**counts):

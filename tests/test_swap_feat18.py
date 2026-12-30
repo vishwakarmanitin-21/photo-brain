@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.auto_shortlist import Amount
 from app.core.models import Cluster, Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
-from app.ui.final_check_view import ASIDE, FinalCheckView
+from app.ui.final_check_view import SHOTS, FinalCheckView
 from app.ui.photo_viewer import PhotoViewer
 
 START = datetime(2026, 11, 30, 10, 0, 0)
@@ -42,7 +42,7 @@ class SwapTests(unittest.TestCase):
         view.show()
         view.load(self.photos.values(), [Cluster(id=p.cluster_id, label=p.id, member_count=1, applied=p.id in applied)
                                          for p in self.photos.values()], Amount.BALANCED, False)
-        view._show_tab(ASIDE)
+        view._show_tab(SHOTS)
         self.app.processEvents()
         return view
 
@@ -51,9 +51,7 @@ class SwapTests(unittest.TestCase):
 
     def test_one_click_changes_both_and_one_undo_brings_both_back(self):
         self.assertEqual({"best", "alone"}, self._kept())
-        self.view._grid.select("second")
-        self.assertTrue(self.view._swap_btn.isEnabled())
-        self.view._swap_btn.click()
+        self.view._rows._shot("second").picture.click()
         self.assertEqual({"second", "alone"}, self._kept())
         self.assertIn("Keeping 2 of 4", self.view._headline.text())
         self.view.undo_last_change()
@@ -84,9 +82,9 @@ class SwapTests(unittest.TestCase):
     def test_a_kept_shot_that_was_moved_already_is_left_alone(self):
         self.assertIsNone(self._view(applied=["best"])._can_swap("second"))
 
-    def test_key_in_the_grid(self):
-        self.view._grid.select("second")
-        QTest.keyClick(self.view._grid, Qt.Key_S)
+    def test_key_in_the_rows(self):
+        self.view._rows.select("second")
+        QTest.keyClick(self.view._rows, Qt.Key_Space)
         self.assertEqual({"second", "alone"}, self._kept())
 
     def test_key_in_the_large_view(self):
@@ -108,7 +106,7 @@ class SwapTests(unittest.TestCase):
             return 0
 
         with patch.object(CompareDialog, "exec", choose):
-            self.view._compare("third")
+            self.view._compare(["best", "third"])
         self.assertEqual({"third", "alone"}, self._kept())
         self.view.undo_last_change()
         self.assertEqual({"best", "alone"}, self._kept())

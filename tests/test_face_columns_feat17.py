@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from app.core.face_columns import face_columns
 from app.core.models import Face, Photo, Verdict
 from app.ui.compare_dialog import CompareDialog
-from app.ui.face_strip import _around
+from app.ui.face_strip import around_face
 from qt_photo_folder import photo_folder
 
 
@@ -87,7 +87,7 @@ class StripTests(unittest.TestCase):
 
     def test_cut_outs_stay_inside_the_picture(self):
         for face in (_face(0.0, 0.0), _face(0.95, 0.95), _face(0.4, 0.4, 0.9)):
-            area = _around(face, QSize(400, 300))
+            area = around_face(face, QSize(400, 300))
             self.assertTrue(0 <= area.left() and 0 <= area.top() and area.right() < 400 and area.bottom() < 300, area)
 
     def test_faces_problems_and_a_click_that_zooms_both(self):

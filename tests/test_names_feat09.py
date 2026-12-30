@@ -317,7 +317,7 @@ class OnePersonTests(NamesTestCase):
         view._show_tab(KEEPING)
         view._name_buttons["Mom"].click()
         self.assertEqual(set(MUM), {p.id for p in view.shown_photos()})
-        self.assertEqual(f"Keeping  {len(MUM)}", view._tab_buttons[KEEPING].text())
+        self.assertEqual(f"Single photos kept  {len(MUM)}", view._tab_buttons[KEEPING].text())
         self.assertEqual(headline, view._headline.text())       # sorting still means everything
         self.assertIn("Only photos with Mom", view._tab_hint.text())
         view._name_buttons["Dad & co"].click()

@@ -100,6 +100,7 @@ class NumberScreenTests(unittest.TestCase):
     def test_choosing_a_number_and_going_back(self):
         photos = _library()
         view = self._view(photos)
+        view._choices_btn.click()
         self.assertFalse(view._number.isVisible())
         view._number_btn.click()
         self.assertTrue(view._number.isVisible())
