@@ -6,9 +6,53 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QMimeData, QUrl, QPointF, Qt
 from PySide6.QtGui import QDropEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.ui.setup_view import SetupView
+
+
+class PastedFolderTests(unittest.TestCase):
+    """UX-31: a pasted folder is taken without Enter."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.view = SetupView()
+        self.addCleanup(self.view.deleteLater)
+        self.addCleanup(self.view._stop_count)
+        self.view._typing_pause.setInterval(10)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = os.path.normpath(folder.name)
+        with open(os.path.join(self.folder, "a.jpg"), "wb") as f:
+            f.write(b"x")
+
+    def _paste(self, text):
+        self.view._path_edit.setText(text)
+        for _ in range(100):
+            QTest.qWait(10)
+            if self.view._scan_btn.isEnabled():
+                return
+
+    def test_a_pasted_folder_can_be_scanned_at_once(self):
+        self._paste(self.folder)
+        self.assertTrue(self.view._scan_btn.isEnabled())
+        self.assertEqual(self.view._folder_path, self.folder)
+
+    def test_a_folder_still_being_typed_is_not_rewritten(self):
+        self._paste(self.folder + os.sep)
+        self.assertEqual(self.view._path_edit.text(), self.folder + os.sep)
+        self.assertEqual(self.view._folder_path, self.folder)
+
+    def test_half_a_path_and_a_whole_drive_wait(self):
+        for text in (self.folder + "_not_there", os.path.splitdrive(self.folder)[0] + os.sep, "\\\\pc\\photos", "photos"):
+            self.view._path_edit.setText(text)
+            QTest.qWait(40)
+            self.assertEqual(self.view._folder_path, "", text)
+            self.assertEqual(self.view._count_label.text(), "", text)
 
 
 class SetupViewFolderInputTests(unittest.TestCase):

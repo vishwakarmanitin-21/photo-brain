@@ -3,7 +3,7 @@ import os
 import shutil
 
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
-from PySide6.QtCore import Signal, Qt, QThread
+from PySide6.QtCore import Signal, Qt, QThread, QTimer
 
 from app.ui import theme
 from app.util.cloud_files import download_size, size_text
@@ -11,6 +11,7 @@ from app.version import APP_VERSION
 from app.util.paths import has_existing_session, SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
 
 _COLUMN_WIDTH = 600
+_TYPING_PAUSE_MS = 500
 
 
 class _FolderCountWorker(QThread):
@@ -97,6 +98,12 @@ class SetupView(theme.ThemedWidget):
         self._path_edit.setPlaceholderText("Choose a folder, or drop one here")
         self._path_edit.setAccessibleName("Photo folder")
         self._path_edit.editingFinished.connect(self._on_path_typed)
+        # A pasted folder is taken without Enter: a grey button with no hint looked broken.
+        self._typing_pause = QTimer(self)
+        self._typing_pause.setSingleShot(True)
+        self._typing_pause.setInterval(_TYPING_PAUSE_MS)
+        self._typing_pause.timeout.connect(self._on_typing_paused)
+        self._path_edit.textChanged.connect(lambda _text: self._typing_pause.start())
         row.addWidget(self._path_edit, 1)
         browse_btn = self.button("Choose folder…", theme.style_secondary)
         browse_btn.clicked.connect(self._on_browse)
@@ -185,15 +192,34 @@ class SetupView(theme.ThemedWidget):
 
     def _on_path_typed(self):
         """Accept a folder the user typed or pasted into the path box."""
-        text = self._path_edit.text().strip().strip('"')
+        text = self._typed()
         if text and text != self._folder_path:
             self._set_folder(text)
 
+    def _typed(self) -> str:
+        return self._path_edit.text().strip().strip('"')
+
+    def _on_typing_paused(self):
+        """Take a finished path; say nothing about one that may still be typed."""
+        text = self._typed()
+        folder = os.path.normpath(text) if text else ""
+        if folder == self._folder_path:
+            return
+        # Not a whole drive on the way to a folder in it, and not a network
+        # address, which can take seconds to answer: those wait for Enter.
+        drive, rest = os.path.splitdrive(folder)
+        if not drive or drive.startswith("\\\\") or not rest.strip("\\/") or not os.path.isdir(folder):
+            return
+        self._take_folder(folder)       # the text stays as it is: there may be more to come
+
     def _set_folder(self, folder: str):
-        """Single entry point for choosing a folder — from Browse, typing,
-        or drag-and-drop. Validates, then counts off the UI thread."""
+        """A folder that was chosen, dropped, or confirmed with Enter."""
         folder = os.path.normpath(folder)
         self._path_edit.setText(folder)
+        self._take_folder(folder)
+
+    def _take_folder(self, folder: str):
+        """Single entry point for every folder: validates it, then counts off the UI thread."""
         if not os.path.isdir(folder):
             self._folder_path = ""
             self._stop_count()
