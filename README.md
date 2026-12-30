@@ -67,8 +67,8 @@ Create a distributable package that runs without Python installed:
 # Install build tools (one-time)
 venv\Scripts\pip install -r requirements-dev.txt
 
-# Build the application
-venv\Scripts\python scripts\build.py
+# Build the application (--public: without what can't be given to others yet)
+venv\Scripts\python scripts\build.py --public
 ```
 
 This produces:
@@ -327,6 +327,8 @@ your-photos/
   06_NOT_PHOTOS/        # Output: screenshots, documents and graphics
 ```
 
+The people you name are kept in `%LOCALAPPDATA%\PhotoBrain`. Nothing is sent anywhere: see the [privacy policy](PRIVACY.md).
+
 ## Supported Formats
 
 - JPEG (`.jpg`, `.jpeg`)
@@ -341,10 +343,11 @@ your-photos/
 - **pHash clustering is O(n^2)** — works well for ~5,000 photos but may be slow for very large collections (50,000+)
 - **Single undo level** — only the most recent apply operation can be undone
 - **No RAW support** — JPEG, PNG, WEBP, and HEIC/HEIF are supported; camera RAW is not
-- **Flat output structure** — files moved to output folders do not preserve their original subdirectory hierarchy
 - **Faces turned fully away, mostly covered or narrower than about 2% of the photo** may not be found, and a face whose features can't be made out gets no expression score
 - **Windows only** — built and tested for Windows 10/11
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Free to use, modify, and share.
+PhotoBrain's own code is MIT — see [LICENSE](LICENSE). Free to use, modify, and share.
+
+The packaged program also contains other open-source software under its own licences, listed in `THIRD-PARTY-LICENSES.txt` beside the program. One part, the reader for iPhone photos, is under the GNU GPL, so the package as a whole is passed on under the GPL version 3.

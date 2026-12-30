@@ -1,17 +1,21 @@
 """Build PhotoBrain Desktop into a distributable package.
 
 Usage:
-    venv\\Scripts\\python scripts\\build.py
+    venv\\Scripts\\python scripts\\build.py            for this PC
+    venv\\Scripts\\python scripts\\build.py --public   for others
 
 Outputs:
-    dist/PhotoBrain/           — folder with the executable and all dependencies
-    dist/PhotoBrain.zip        — zip archive ready for distribution
+    dist/PhotoBrain/           — folder with the executable, all dependencies and their licences
+    dist/PhotoBrain.zip        — zip archive ready for distribution. Not made when the package
+                                 holds the face-matching file: that one can't be given away yet
 """
 import os
 import shutil
 import subprocess
 import sys
 import zipfile
+
+import licenses
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST_DIR = os.path.join(ROOT, "dist")
@@ -45,11 +49,26 @@ def build():
     print(f"Build complete: {OUTPUT_DIR}")
 
 
+def add_licences():
+    shutil.copy2(os.path.join(ROOT, "LICENSE"), os.path.join(OUTPUT_DIR, "LICENSE.txt"))
+    shutil.copy2(os.path.join(ROOT, "PRIVACY.md"), os.path.join(OUTPUT_DIR, "PRIVACY.txt"))
+    print(f"Licences written: {licenses.write(OUTPUT_DIR)}")
+
+
+def only_for_this_pc(folder: str) -> list[str]:
+    """Files in the package that must not be given to others (ADOPT-11)."""
+    return [os.path.join(d, f) for d, _, files in os.walk(folder) for f in files if "face_recognition_sface" in f]
+
+
 def make_zip():
     """Create a zip archive for distribution."""
     if not os.path.exists(OUTPUT_DIR):
         print("ERROR: Build output not found. Run build first.")
         sys.exit(1)
+
+    if only_for_this_pc(OUTPUT_DIR):
+        print("No zip made: this package holds the face-matching file and is only for this PC. For others: --public")
+        return
 
     print(f"Creating {ZIP_PATH}...")
     with zipfile.ZipFile(ZIP_PATH, 'w', zipfile.ZIP_DEFLATED) as zf:
@@ -89,9 +108,13 @@ def verify():
 
 
 if __name__ == "__main__":
+    if "--public" in sys.argv[1:]:
+        os.environ["PHOTOBRAIN_PUBLIC"] = "1"
     clean()
     build()
     verify()
+    add_licences()
     make_zip()
-    print("\nDone! Distribute dist/PhotoBrain.zip to users.")
-    print("Users extract the zip and run PhotoBrain/PhotoBrain.exe — no Python needed.")
+    if os.path.exists(ZIP_PATH):
+        print("\nDone! Distribute dist/PhotoBrain.zip to users.")
+        print("Users extract the zip and run PhotoBrain/PhotoBrain.exe — no Python needed.")

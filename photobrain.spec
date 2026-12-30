@@ -75,11 +75,18 @@ a = Analysis(
         'jupyter',
         'notebook',
         'pytest',
+        # Records sound for mediapipe, which PhotoBrain never does; part of it is not open source (ASIO).
+        'sounddevice',
+        '_sounddevice_data',
     ],
     noarchive=False,
     optimize=0,
     cipher=block_cipher,
 )
+
+# Not ours to give away yet (ADOPT-11): in a package for others it is left out.
+if os.environ.get('PHOTOBRAIN_PUBLIC'):
+    a.datas = [item for item in a.datas if 'face_recognition_sface' not in item[0]]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
