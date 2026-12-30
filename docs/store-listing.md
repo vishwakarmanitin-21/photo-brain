@@ -1,6 +1,6 @@
 # Microsoft Store listing (ADOPT-02, ADOPT-04)
 
-Text for Partner Center, English (United States). Draft until Nitin approves it.
+Text for Partner Center, English (United States). Approved by Nitin on 30 December 2026 and entered in the Store draft.
 Every sentence must be true of the version handed in: check it again when a feature changes.
 
 | Field | Value |
@@ -66,6 +66,16 @@ In `docs/store/`, 2880 x 1620 (the start screen 1600 x 900).
 
 Real screens of the program with holiday photos in which nobody can be recognised.
 The start screen shows the version number: take it again with every version.
+
+## Answers in the forms
+
+| Question | Answer | Why |
+|---|---|---|
+| Uses personal information | Yes | It looks at faces, though only on the PC |
+| Windows may back up the app's data to OneDrive | **No** (the form's default is yes) | The saved people hold numbers of their faces, which must stay on the PC |
+| Tested to meet accessibility guidelines | No | Not tested against a named guideline |
+| Creates content with AI | No | It only sorts photos |
+| Phone and address | Empty | Optional, and shown to everybody |
 
 ## Submission options: why runFullTrust
 
