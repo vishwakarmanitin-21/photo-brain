@@ -7,13 +7,15 @@ Widgets only: deciding is app.core.auto_shortlist, moving files is the main wind
 from collections import Counter
 from typing import Iterable, Mapping, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, explain, suggest
+from app.core.auto_shortlist import (
+    Amount, Numbered, Suggestion, apply_suggestions, explain, suggest, suggest_number,
+)
 from app.core.family import FamilyMatch
 from app.core.models import Cluster, Face, Photo, Verdict
 from app.ui import theme
@@ -61,6 +63,7 @@ class FinalCheckView(theme.ThemedWidget):
     free_space_requested = Signal()     # set-aside photos to the Recycle Bin
     review_state_changed = Signal()     # something to save
     amount_changed = Signal(str)
+    count_changed = Signal(int)         # how many photos to keep; 0: no number
     family_requested = Signal()         # let the user point out their family
     only_family_requested = Signal(bool)    # keep only their photos, or everyone's
 
@@ -73,6 +76,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._by_id: dict[str, Photo] = {}
         self._by_amount: dict[Amount, dict[str, Suggestion]] = {}
         self._amount = Amount.BALANCED
+        self._numbered: Optional[Numbered] = None       # instead of an amount: a number of photos
         self._moments: dict[str, list[str]] = {}    # by the shot suggested for it, the others of a moment
         self._family: Optional[Mapping[str, FamilyMatch]] = None    # None: everyone's photos
         self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
@@ -156,6 +160,22 @@ class FinalCheckView(theme.ThemedWidget):
             self._amount_group.addButton(button)
             self._amount_buttons[amount] = button
             amounts.addWidget(button)
+        self._number_btn = self.button("A number…", theme.style_choice,
+                                       "Say how many photos you want, for example for an album. Every event keeps some.")
+        self._number_btn.clicked.connect(self._choose_number)
+        self._amount_group.addButton(self._number_btn)
+        amounts.addWidget(self._number_btn)
+        self._number = QSpinBox()
+        self._number.setRange(1, 1)
+        self._number.setKeyboardTracking(False)
+        self._number.setAccessibleName("How many photos to keep")
+        self._number.setVisible(False)
+        self._number.valueChanged.connect(lambda _: self._number_wait.start())
+        amounts.addWidget(self._number)
+        self._number_wait = QTimer(self)        # holding an arrow down asks once, at the end
+        self._number_wait.setSingleShot(True)
+        self._number_wait.setInterval(250)
+        self._number_wait.timeout.connect(self._keep_number)
         choices.addWidget(how_many)
         self._names_box = QWidget()
         self._names_row = QHBoxLayout(self._names_box)
@@ -267,9 +287,10 @@ class FinalCheckView(theme.ThemedWidget):
     # ── data ──
     def load(self, photos: Iterable[Photo], clusters: list[Cluster], amount: Amount, can_undo: bool,
              family: Optional[Mapping[str, FamilyMatch]] = None,
-             people: Optional[Mapping[str, Mapping[Face, str]]] = None) -> None:
+             people: Optional[Mapping[str, Mapping[Face, str]]] = None, count: int = 0) -> None:
         """Show the app's decision for every photo not sorted yet. With `family`, only
-        the photos in it are kept. `people`: by photo, whose faces are known."""
+        the photos in it are kept. `people`: by photo, whose faces are known. `count`:
+        how many photos to keep, instead of the amount."""
         same_folder = bool(self._by_id)
         self._photos = list(photos)
         self._by_id = {p.id: p for p in self._photos}
@@ -282,6 +303,11 @@ class FinalCheckView(theme.ThemedWidget):
         self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         self._amount = amount
+        self._number.blockSignals(True)
+        self._number.setRange(1, max(1, sum(not p.is_video for p in self._photos)))
+        self._number.setValue(count or self._usual_number())
+        self._number.blockSignals(False)
+        self._numbered = suggest_number(self._photos, self._number.value(), family) if count else None
         self._find_moments()
         self._undo.clear()
         self._undo_sort_btn.setVisible(can_undo)
@@ -317,6 +343,8 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_note.setVisible(False)
         self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
+        if self._numbered is not None:
+            self._numbered = suggest_number(self._photos, self._number.value(), family)
         self._find_moments()
         apply_suggestions(self._pending, self.suggestions())
         self._show_whose()
@@ -411,7 +439,7 @@ class FinalCheckView(theme.ThemedWidget):
 
     # ── what is shown ──
     def suggestions(self) -> dict[str, Suggestion]:
-        return self._by_amount.get(self._amount, {})
+        return self._numbered.suggestions if self._numbered is not None else self._by_amount.get(self._amount, {})
 
     def _reason(self, photo: Photo) -> str:
         return explain(photo, self.suggestions().get(photo.id))
@@ -477,7 +505,7 @@ class FinalCheckView(theme.ThemedWidget):
         parts = [f"{len(aside):,} set aside ({_format_bytes(sum(p.file_size or 0 for p in aside))})"]
         if left:
             parts.append(f"{left:,} not decided, staying where {'it is' if left == 1 else 'they are'}")
-        self._subline.setText(" · ".join(parts) + ". Nothing has moved yet.")
+        self._subline.setText(" · ".join(parts) + f". Nothing has moved yet.{self._number_note()}")
         for tab, button in self._tab_buttons.items():
             button.setText(f"{_TAB_TEXT[tab][0]}  {len(self._in_view(tab)):,}")
         self._tab_buttons[CLUTTER].setVisible(any(self._is_clutter(p) for p in self._pending))
@@ -486,7 +514,9 @@ class FinalCheckView(theme.ThemedWidget):
             keeps = sum((p.verdict if p.user_override else suggestions[p.id].verdict) == Verdict.KEEP
                         for p in self._pending)
             button.setText(f"{_AMOUNT_TEXT[amount][0]}  {keeps:,}")
-            button.setChecked(amount == self._amount)
+            button.setChecked(self._numbered is None and amount == self._amount)
+        self._number_btn.setChecked(self._numbered is not None)
+        self._number.setVisible(self._numbered is not None)
         self._sort_btn.setEnabled(bool(kept or aside))
         self._refresh_actions()
 
@@ -540,13 +570,46 @@ class FinalCheckView(theme.ThemedWidget):
 
     # ── changing decisions ──
     def _choose_amount(self, amount: Amount) -> None:
-        if amount == self._amount:
+        if amount == self._amount and self._numbered is None:
             return
-        self._amount = amount
+        self._number_wait.stop()
+        self._amount, self._numbered = amount, None
+        self._follow_suggestions()
+        self.amount_changed.emit(amount.value)
+        self.count_changed.emit(0)
+
+    def _usual_number(self) -> int:
+        """A number to start from: enough for an album, and fewer than are kept now."""
+        kept = sum(s.verdict == Verdict.KEEP and not self._by_id[i].is_video
+                   for i, s in self._by_amount.get(self._amount, {}).items())
+        return max(1, min(200, kept // 2))
+
+    def _choose_number(self) -> None:
+        if self._numbered is None:
+            self._keep_number()
+        self._number.setFocus()
+        self._number.selectAll()
+
+    def _keep_number(self) -> None:
+        self._number_wait.stop()
+        self._numbered = suggest_number(self._photos, self._number.value(), self._family)
+        self._follow_suggestions()
+        self.count_changed.emit(self._number.value())
+
+    def _number_note(self) -> str:
+        """What the user should know about the number they chose."""
+        if self._numbered is None:
+            return ""
+        if self._numbered.possible < self._number.value():
+            return f" Only {_count(self._numbered.possible)} are good enough to keep."
+        if self._numbered.events > self._number.value():
+            return f" That is fewer than the {self._numbered.events:,} events, so some events have none."
+        return ""
+
+    def _follow_suggestions(self) -> None:
         self._find_moments()
         apply_suggestions(self._pending, self.suggestions())
         self._show_tab(self._tab)
-        self.amount_changed.emit(amount.value)
         self.review_state_changed.emit()
 
     def _toggle(self, ids: list[str]) -> None:

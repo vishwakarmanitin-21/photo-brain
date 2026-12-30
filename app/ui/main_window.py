@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         self.final_check_view.free_space_requested.connect(self._free_space)
         self.final_check_view.review_state_changed.connect(self._schedule_review_save)
         self.final_check_view.amount_changed.connect(self._settings.save_amount)
+        self.final_check_view.count_changed.connect(lambda n: self._settings.save_count(self.session_id, n))
         self.final_check_view.family_requested.connect(self._choose_family)
         self.final_check_view.only_family_requested.connect(self._show_only_family)
 
@@ -427,7 +428,7 @@ class MainWindow(QMainWindow):
             nobody_recognised=family is None and self._settings.only_family() and self._folder_people is not None)
         self.final_check_view.load(
             photos, clusters, amount, can_undo=bool(self.store.get_apply_log(self.session_id)),
-            family=family, people=self._named_faces())
+            family=family, people=self._named_faces(), count=self._settings.count(self.session_id))
         self._schedule_review_save()    # the suggestions, so the detailed review shows them too
         self._load_thumbnails(photos, self.final_check_view.shown_photos())
         self._navigate(VIEW_CHECK)

@@ -9,10 +9,10 @@ eyes, unusable exposure. The overall score only chooses between shots of the sam
 moment, except at the strictest level.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
-from typing import Iterable, Mapping, Optional
+from typing import Iterable, Mapping, NamedTuple, Optional
 
 from app.core.clutter import is_screenshot, name_clutter
 from app.core.family import FamilyMatch, judge_family_photo, judge_people
@@ -264,10 +264,62 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     one more shot must never make the app quietly drop another. Unreadable files
     are left undecided so they are never moved unseen.
     """
+    rules = _RULES[amount]
+    result, ranked = _suggest(list(photos), rules, family)
+    if rules.drop_below > 0.0:
+        _drop_weakest(ranked, result, rules.drop_below)
+    return result
+
+
+class Numbered(NamedTuple):
+    """Suggestions that keep a number of photos the user asked for."""
+    suggestions: dict[str, Suggestion]
+    possible: int       # how many photos were good enough to choose from
+    events: int         # how many events those come from
+
+
+def suggest_number(photos: Iterable[Photo], count: int,
+                   family: Optional[Mapping[str, FamilyMatch]] = None) -> Numbered:
+    """Keep the best `count` photos, every event with its share and at least one (FEAT-20).
+
+    It starts from the strictest choice that still has enough, so that a small number
+    means different moments and not five shots of one. Videos are not counted: which of
+    them to keep is decided as always.
+    """
     everything = list(photos)
+    for amount in (Amount.BEST, Amount.BALANCED, Amount.MORE):
+        result, ranked = _suggest(everything, replace(_RULES[amount], drop_below=0.0), family)
+        events = _kept_by_event(ranked, result)
+        possible = sum(map(len, events.values()))
+        if possible >= count:
+            break
+    for event, room in _share_out(count, {event: len(kept) for event, kept in events.items()}).items():
+        for photo in events[event][room:]:
+            result[photo.id] = Suggestion(Verdict.ARCHIVE, "Not among the best of the number you chose")
+    return Numbered(result, possible, len(events))
+
+
+def _share_out(count: int, sizes: Mapping[Optional[str], int]) -> dict[Optional[str], int]:
+    """How many photos each event may keep: one, and of the others in proportion to its size.
+    With fewer photos than events the largest events get one."""
+    if count < len(sizes):
+        chosen = set(sorted(sizes, key=lambda e: -sizes[e])[:max(0, count)])
+        return {event: int(event in chosen) for event in sizes}
+    spare = sum(sizes.values()) - len(sizes)
+    extra = min(count - len(sizes), spare)
+    exact = {event: (size - 1) * extra / spare if spare else 0.0 for event, size in sizes.items()}
+    rooms = {event: 1 + int(share) for event, share in exact.items()}
+    left = len(sizes) + extra - sum(rooms.values())
+    for event in sorted(exact, key=lambda e: int(exact[e]) - exact[e])[:left]:
+        rooms[event] += 1
+    return rooms
+
+
+def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[str, FamilyMatch]],
+             ) -> tuple[dict[str, Suggestion], list[Photo]]:
+    """The suggestions before the weakest are dropped, and the photos from best to weakest."""
     clutter = {p.id for p in everything if _is_clutter(p, family)}
     photos = [p for p in everything if not p.is_video and p.id not in clutter]
-    rules = _RULES[amount]
     outings = {p.event_id for p in everything if family is not None and p.exif_datetime and p.id in family}
     result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None})
     result.update({p.id: Suggestion(Verdict.ARCHIVE, name_clutter(p.filepath), clutter=True)
@@ -357,9 +409,7 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
             result[photo.id] = Suggestion(Verdict.KEEP, f"{fault}, only shot", check=True)
             stand_for_moment(photo)
 
-    if rules.drop_below > 0.0:
-        _drop_weakest(by(score), result, rules.drop_below)
-    return result
+    return result, by(score)
 
 
 def _is_clutter(photo: Photo, family: Optional[Mapping[str, FamilyMatch]]) -> bool:
@@ -406,14 +456,19 @@ def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMat
 
 def _drop_weakest(ranked: list[Photo], result: dict[str, Suggestion], share: float) -> None:
     """Set aside the weakest `share` of what each event keeps, never all of it."""
+    for kept in _kept_by_event(ranked, result).values():
+        for photo in kept[len(kept) - int(len(kept) * share):]:
+            result[photo.id] = Suggestion(Verdict.ARCHIVE, "Weaker than others that day")
+
+
+def _kept_by_event(ranked: list[Photo], result: Mapping[str, Suggestion]) -> dict[Optional[str], list[Photo]]:
+    """The photos kept from each event, best first."""
     events: dict[Optional[str], list[Photo]] = {}
     for photo in ranked:
         suggestion = result.get(photo.id)
         if suggestion and suggestion.verdict == Verdict.KEEP:
             events.setdefault(photo.event_id, []).append(photo)
-    for kept in events.values():
-        for photo in kept[len(kept) - int(len(kept) * share):]:
-            result[photo.id] = Suggestion(Verdict.ARCHIVE, "Weaker than others that day")
+    return events
 
 
 def apply_suggestions(photos: Iterable[Photo], suggestions: dict[str, Suggestion]) -> None:

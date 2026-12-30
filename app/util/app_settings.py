@@ -42,6 +42,8 @@ class AppSettings:
     K_ZOOM = "review/zoom"
     K_HIDE_SINGLETONS = "review/hide_singletons"
     K_AMOUNT = "final_check/amount"
+    K_COUNT = "final_check/count"
+    K_COUNT_SESSION = "final_check/count_session"
     K_ONLY_FAMILY = "final_check/only_family"
     K_VIDEOS = "scan/videos"
     K_SORT_ARRANGE = "sorting/arrange"
@@ -97,6 +99,15 @@ class AppSettings:
 
     def save_amount(self, value: str) -> None:
         self._s.setValue(self.K_AMOUNT, value)
+
+    def count(self, session_id: str) -> int:
+        """How many photos to keep in this folder, or 0 if no number was chosen for it."""
+        same = str(self._s.value(self.K_COUNT_SESSION) or "") == session_id
+        return max(0, _to_int(self._s.value(self.K_COUNT), 0)) if same else 0
+
+    def save_count(self, session_id: str, value: int) -> None:
+        self._s.setValue(self.K_COUNT, int(value))
+        self._s.setValue(self.K_COUNT_SESSION, session_id)
 
     def only_family(self) -> bool:
         """Whether only photos of the user's family are kept."""
