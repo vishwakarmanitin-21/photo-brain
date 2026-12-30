@@ -182,6 +182,15 @@ class ZoomPanView(QWidget):
             self._clamp_centre()
         self._after_change(user=False)
 
+    def look_at(self, area: QRectF, share: float = 0.4):
+        """Show this part of the photo (in fractions of it) so large that it takes up
+        `share` of the panel. Linked views are not told."""
+        if not self.has_image():
+            return
+        side = max(area.width() * self._natural.width(), area.height() * self._natural.height(), 1.0)
+        zoom = share * min(self.width(), self.height()) * self._ratio() / side
+        self.set_view(zoom / self.fit_zoom(), area.center().x(), area.center().y())
+
     def _after_change(self, user: bool):
         self.update()
         loaded_scale = self._pixmap.width() / max(1, self._natural.width())

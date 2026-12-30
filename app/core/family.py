@@ -204,6 +204,14 @@ class FolderPeople:
                     found[self._photos[self._photo_of[i]].id][self._faces[i]] = person.name
         return dict(found)
 
+    def numbered_faces(self) -> dict[str, dict[Face, int]]:
+        """By photo id, a number for each face; one person's faces have the same one."""
+        found: dict[str, dict[Face, int]] = defaultdict(dict)
+        for group, members in self._members.items():
+            for i in members:
+                found[self._photos[self._photo_of[i]].id][self._faces[i]] = group
+        return dict(found)
+
     def known_names(self) -> list[str]:
         """What the user calls their family, also those not seen here."""
         return [p.name for p in self._known if p.is_family and p.name]

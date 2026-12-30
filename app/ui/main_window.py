@@ -458,7 +458,9 @@ class MainWindow(QMainWindow):
 
     def _named_faces(self):
         """Whose faces are whose, if this folder's people were looked for."""
-        return self._folder_people.named_faces() if self._folder_people is not None else {}
+        people = self._folder_people
+        self.final_check_view.tell_apart(people.numbered_faces() if people is not None else {})
+        return people.named_faces() if people is not None else {}
 
     def _family_photos(self, photos):
         """The photos to keep if only family counts, or None for everyone's."""
@@ -512,7 +514,7 @@ class MainWindow(QMainWindow):
         unreached = self._known_people.forget_everything()
         self._folder_people = None
         self._settings.save_only_family(False)
-        self.final_check_view.set_family(None)
+        self.final_check_view.set_family(None, self._named_faces())
         text = "PhotoBrain no longer knows any faces."
         if unreached:
             text = ("Everything on this PC is erased except in these folders, which can't be reached now "

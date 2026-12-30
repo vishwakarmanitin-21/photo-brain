@@ -1,16 +1,17 @@
 """Side-by-side compare view for choosing the best of a group of near-dupes."""
-import os
+from typing import Mapping
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QWidget, QFrame, QDialogButtonBox, QApplication, QCheckBox,
 )
 from PySide6.QtGui import QImage
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
+from PySide6.QtCore import QObject, QRectF, QRunnable, QThreadPool, Qt, Signal
 
-from app.core.models import Photo, Verdict
+from app.core.models import Face, Photo, Verdict
 from app.ui import theme
 from app.ui.face_marks import face_marks
+from app.ui.face_strip import FaceStrip
 from app.core.scoring import best_first
 from app.core.video import length_text
 from app.ui.image_loading import load_bounded_image, load_full_image, upright_size
@@ -20,13 +21,14 @@ from app.ui.zoom_pan_view import ZoomPanView
 # up to four photos fit side by side without scrolling (UX-20).
 MIN_IMAGE_PX = 320
 MAX_IMAGE_PX = 900
+_AROUND_IMAGE = 380     # height of the header, stats, buttons and window frame
 
 
 def fit_image_px(count: int, avail_w: int, avail_h: int) -> int:
     """Largest square image size so min(count, 4) panels fit the screen."""
     per_row = max(1, min(count, 4))
     by_width = (avail_w - 120) // per_row - 30
-    by_height = avail_h - 330  # header, stats, buttons, dialog chrome
+    by_height = avail_h - _AROUND_IMAGE
     return max(MIN_IMAGE_PX, min(MAX_IMAGE_PX, by_width, by_height))
 
 
@@ -190,18 +192,28 @@ class CompareDialog(QDialog):
     """
 
     def __init__(self, photos: list[Photo], parent=None, image_px: int | None = None,
-                 note: str = "", reasons: dict[str, str] | None = None):
+                 note: str = "", reasons: dict[str, str] | None = None,
+                 names: Mapping[str, Mapping[Face, str]] | None = None,
+                 groups: Mapping[str, Mapping[Face, int]] | None = None):
+        """By photo id: `names` says whose the faces are where that is known, `groups` gives
+        one person's faces the same number."""
         super().__init__(parent)
         self.setWindowTitle("Compare photos")
         screen = (parent.screen() if parent is not None else None) or QApplication.primaryScreen()
         avail = screen.availableGeometry()
+        self._strip = FaceStrip(photos, names, groups)
+        # Beside the faces the photos may get smaller, but not too small to compare.
+        room = fit_image_px(len(photos), avail.width(), avail.height() - self._strip.wanted_height())
+        show_strip = self._strip.people > 0 and (
+            avail.height() - self._strip.wanted_height() - _AROUND_IMAGE >= MIN_IMAGE_PX)
         if image_px is None:
-            image_px = fit_image_px(len(photos), avail.width(), avail.height())
+            image_px = room if show_strip else fit_image_px(len(photos), avail.width(), avail.height())
         per_row = min(len(photos), 4)
         self.resize(min(avail.width() - 40, (image_px + 40) * per_row + 60),
-                    min(avail.height() - 40, image_px + 300))
+                    min(avail.height() - 40, image_px + 350 + (self._strip.wanted_height() if show_strip else 0)))
 
-        ranked = sorted(photos, key=best_first)
+        # The mark never contradicts what is kept: how people look can outweigh the score.
+        ranked = sorted(photos, key=lambda p: (p.verdict != Verdict.KEEP, best_first(p)))
         best_id = ranked[0].id if len(ranked) > 1 else None
 
         layout = QVBoxLayout(self)
@@ -229,6 +241,10 @@ class CompareDialog(QDialog):
             row.addWidget(panel)
         scroll.setWidget(row_widget)
         layout.addWidget(scroll, stretch=1)
+        self._strip.setFixedHeight(self._strip.wanted_height())
+        self._strip.face_clicked.connect(self._look_at_person)
+        layout.addWidget(self._strip)
+        self._strip.setVisible(show_strip)      # only now: without a parent it would be a window
 
         # Decode every photo in the background; panels fill in as they land.
         self._relay = _Loaded()
@@ -252,7 +268,14 @@ class CompareDialog(QDialog):
         self._faces_check.setToolTip("Green: fine. Red: a problem, named under the box. Gray: a passer-by.")
         self._faces_check.setVisible(any(p.faces for p in photos))
         self._faces_check.toggled.connect(self._show_faces)
+        self._strip_check = QCheckBox("Show everybody's face")
+        self._strip_check.setToolTip("Each person's face enlarged, shot under shot. Click one to see it large in every photo.")
+        self._strip_check.setVisible(self._strip.people > 0)
+        self._strip_check.setChecked(show_strip)
+        self._strip_check.toggled.connect(self._strip.setVisible)
         bottom = QHBoxLayout()
+        bottom.addWidget(self._strip_check)
+        bottom.addSpacing(12)
         bottom.addWidget(self._faces_check)
         bottom.addWidget(buttons, 1)
         layout.addLayout(bottom)
@@ -260,6 +283,13 @@ class CompareDialog(QDialog):
     def _show_faces(self, on: bool):
         for panel in self._panels:
             panel.view.set_marks(face_marks(panel.photo) if on else [])
+
+    def _look_at_person(self, faces: Mapping[str, Face]):
+        """Zoom every photo to the same person's face."""
+        for panel in self._panels:
+            face = faces.get(panel.photo.id)
+            if face is not None:
+                panel.view.look_at(QRectF(face.x, face.y, face.width, face.height))
 
     def _keep_only(self, chosen: _PhotoPanel):
         for panel in self._panels:

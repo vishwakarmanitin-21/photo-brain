@@ -76,6 +76,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._moments: dict[str, list[str]] = {}    # by the shot suggested for it, the others of a moment
         self._family: Optional[Mapping[str, FamilyMatch]] = None    # None: everyone's photos
         self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
+        self._same_person: Mapping[str, Mapping[Face, int]] = {}    # by photo, one number per person
         self._person = ""                       # show only this person's photos; "": all
         self._tab = CHECK
         self._undo: list[dict[str, tuple[Verdict, bool]]] = []
@@ -304,6 +305,10 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_box.setVisible(possible)
         self._people_note.setText("Nobody from your family was recognised here." if nobody_recognised else "")
         self._people_note.setVisible(nobody_recognised)
+
+    def tell_apart(self, numbers: Mapping[str, Mapping[Face, int]]) -> None:
+        """By photo, a number for each face that is the same in all photos of one person."""
+        self._same_person = numbers
 
     def set_family(self, family: Optional[Mapping[str, FamilyMatch]],
                    people: Optional[Mapping[str, Mapping[Face, str]]] = None) -> None:
@@ -613,5 +618,6 @@ class FinalCheckView(theme.ThemedWidget):
             return
         pair = [better, self._by_id[photo_id]]
         before = {p.id: (p.verdict, p.user_override) for p in pair}
-        CompareDialog(pair, self, reasons={p.id: self._reason(p) for p in pair}).exec()
+        CompareDialog(pair, self, reasons={p.id: self._reason(p) for p in pair}, names=self._people,
+                      groups=self._same_person).exec()
         self._remember(before)
