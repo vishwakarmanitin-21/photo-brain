@@ -72,7 +72,7 @@
     <li><b>Tried on a real folder (30 December 2026).</b> In your November folder you changed 6 of 58 groups of similar shots and nothing else, then sorted all 315 files. None was lost.</li>
     <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Since version 0.12.0 it is the only screen: the old detailed review is gone, any photo is found by its name, and viewing photos no longer fills the memory.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
-    <li><b>What is left needs Nitin:</b> the public release: a name in the Microsoft Store, and screenshots he is happy to show.</li>
+    <li><b>What is left needs Nitin:</b> the public release: his yes to hand it in to the Microsoft Store, and screenshots he is happy to show.</li>
   </ul>
 
   <h2>Needs Nitin</h2>
@@ -1991,8 +1991,8 @@ const ITEMS = [
   {
     id: "ADOPT-02",
     title: "The distribution story currently ends at a SmartScreen wall",
-    nitin: "**Choose the name in the Microsoft Store.** PhotoBrain alone is taken there. Claude recommends PhotoBrain Desktop.",
-    left: "Reserve the name (Nitin's yes); then the Store package (MSIX) with the name the Store gives it, a try-out on another PC, and his yes to publish.",
+    nitin: "Later: a yes to hand it in to the Store, first only visible to him, then to everybody.",
+    left: "Settle ADOPT-11, choose the pictures (ADOPT-04), set the version to 1.0.0, hand it in to a private audience and try it from the Store, then make it public. Before about 30 March 2027, or the reserved name is lost.",
     name: "No Windows warning when people download it",
     status: "in-progress",
     priority: "P1",
@@ -2003,7 +2003,7 @@ const ITEMS = [
     plainSummary: "Windows warns people away from the download because the app isn't signed.",
     benefit: "A stranger can install it without an alarming warning.",
     ifIgnored: "Many people who click Download stop at the warning.",
-    summary: "ROUTE CHANGED 2026-12-30. SignPath Foundation (free signing) was the plan. Its terms ask for 'a certain verifiable reputation' and an earlier release, and several small projects report on GitHub that they were declined in 2026 for too little visibility, one of them the same day. PhotoBrain has no stars and no release, so an application now would most likely fail; it can be made later. RECOMMENDED: the Microsoft Store. Registration is free for individuals, Microsoft signs an MSIX package itself, and its own table says 'no warnings'. Paid ways are worse: a certificate costs $150 or more a year and Windows still warns at first; Microsoft's own signing service takes individuals only from the USA and Canada. DONE 2026-12-30: the free individual account exists; India is accepted. NOT CONFIRMED: what the reviewer says about a program that may open all files. Done before: `upx=False` in the spec, and the step past the warning is in the README. Later: winget.",
+    summary: "ROUTE CHANGED 2026-12-30. SignPath Foundation (free signing) was the plan. Its terms ask for 'a certain verifiable reputation' and an earlier release, and several small projects report on GitHub that they were declined in 2026 for too little visibility, one of them the same day. PhotoBrain has no stars and no release, so an application now would most likely fail; it can be made later. RECOMMENDED: the Microsoft Store. Registration is free for individuals, Microsoft signs an MSIX package itself, and its own table says 'no warnings'. Paid ways are worse: a certificate costs $150 or more a year and Windows still warns at first; Microsoft's own signing service takes individuals only from the USA and Canada. DONE 2026-12-30: the free individual account exists; India is accepted. The name PhotoBrain Desktop is reserved (PhotoBrain alone was taken). `scripts/build.py --store` makes the package: identity, icons for every size, and it refuses the face-matching file. The first hand-in must be to a private audience: after a public one that choice is gone. The Store asks why the program needs full access (`runFullTrust`): it reads and moves the photos in the folder the user picks. NOT TESTED: installed as a Store app. NOT CONFIRMED: what the reviewer says about a program that may open all files. Done before: `upx=False` in the spec, and the step past the warning is in the README. Later: winget.",
     createdAt: "2026-07-11",
     trigger: "The picks are measured (RANK-01). Recommended: launch once My family was tried on a real folder (FEAT-08).",
     reviewNote: "2026-12-30: the former order (SignPath first) was Claude's advice and was wrong for a project nobody knows yet. Sources: signpath.org/terms, learn.microsoft.com (code-signing-options, whats-new-individual-developer, store-policies 7.20).",
