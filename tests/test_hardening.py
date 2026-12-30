@@ -131,17 +131,14 @@ class HardeningTests(unittest.TestCase):
                 _write_image(folder, "b.jpg"),
             ]
 
-            real_getsize = os.path.getsize
+            real_stat = os.stat
 
-            def flaky_getsize(fp):
-                if os.path.basename(fp) == "a.jpg":
+            def flaky_stat(fp, *args, **kwargs):
+                if os.path.basename(str(fp)) == "a.jpg":
                     raise OSError("file dehydrated by sync client")
-                return real_getsize(fp)
+                return real_stat(fp, *args, **kwargs)
 
-            with patch(
-                "app.core.scanner.os.path.getsize",
-                side_effect=flaky_getsize,
-            ):
+            with patch("app.core.scanner.os.stat", side_effect=flaky_stat):
                 photos = compute_hashes(paths)
 
             self.assertEqual(2, len(photos))

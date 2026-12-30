@@ -124,8 +124,11 @@ class KnownPeople:
 def erase_prints(db_path: str) -> None:
     """Remove the face prints from one session database, overwriting them on disk."""
     with closing(sqlite3.connect(db_path, timeout=10.0)) as conn:
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='face_prints'").fetchone():
+        tables = [row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('face_prints', 'known_prints')")]
+        if tables:
             conn.execute("PRAGMA secure_delete=ON")
             with conn:
-                conn.execute("DELETE FROM face_prints")
+                for table in tables:
+                    conn.execute(f"DELETE FROM {table}")
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

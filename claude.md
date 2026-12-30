@@ -32,7 +32,8 @@ Strict separation:
 
 ## Current Status
 
-- Schema version: **13** (v11 adds `face_prints`: what tells people apart; private, never log or export it. v12 adds a video's length and the frame shown for it. v13 adds `clutter`: how surely a picture is no photo)
+- Schema version: **14** (v11 adds `face_prints`: what tells people apart; private, never log or export it. v12 adds a video's length and the frame shown for it. v13 adds `clutter`: how surely a picture is no photo. v14 adds `file_notes`, `findings` and `known_prints`: what earlier scans found, so a new scan only looks at new photos; `known_prints` is private like `face_prints`)
+- What a scan finds in a photo is remembered by content (`app/core/findings.py`). When a change makes a scan find something else in the same photo, raise `ANALYSIS_VERSION` there; a test notices
 - Videos are `Photo`s with `is_video`: open their picture with `photo.picture_at`; they are only grouped as copies, never with photos
 - Phase 1+2 complete: scan, cluster, score, review, apply, undo, face detection, EXIF events
 - Verdicts: KEEP (move to 03_KEEP), ARCHIVE (move to `04_DUPLICATES`, `05_SET_ASIDE` or, for clutter, `06_NOT_PHOTOS`), DELETE (Recycle Bin — NOT reversible)

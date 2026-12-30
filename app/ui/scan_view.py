@@ -88,7 +88,8 @@ class ScanView(theme.ThemedWidget):
         layout.addWidget(self._file_label)
         layout.addSpacing(8)
 
-        self._cancel_btn = self.button("Cancel", theme.style_secondary)
+        self._cancel_btn = self.button("Stop for now", theme.style_secondary,
+                                       "What was done so far is kept. The next scan goes on from there.")
         self._cancel_btn.clicked.connect(self.cancel_requested.emit)
         layout.addWidget(self._cancel_btn, alignment=Qt.AlignCenter)
         # Normally the final check opens by itself; this is the way on if it could not.
@@ -118,15 +119,15 @@ class ScanView(theme.ThemedWidget):
             label.setText("0")
         self._cancel_btn.setVisible(True)
         self._cancel_btn.setEnabled(True)
-        self._cancel_btn.setText("Cancel")
+        self._cancel_btn.setText("Stop for now")
         self._continue_btn.setVisible(False)
 
     def show_cancelling(self):
-        """Immediate feedback the moment Cancel is clicked, before the
+        """Immediate feedback the moment the button is clicked, before the
         worker has finished winding down."""
         self._cancel_btn.setEnabled(False)
-        self._cancel_btn.setText("Cancelling…")
-        self._phase_label.setText("Cancelling…")
+        self._cancel_btn.setText("Stopping…")
+        self._phase_label.setText("Stopping…")
 
     def show_completed(self):
         self._title.setText("All photos checked")

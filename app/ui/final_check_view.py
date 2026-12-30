@@ -169,6 +169,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._number.setRange(1, 1)
         self._number.setKeyboardTracking(False)
         self._number.setAccessibleName("How many photos to keep")
+        self._number.setMinimumSize(84, self._number_btn.sizeHint().height())
         self._number.setVisible(False)
         self._number.valueChanged.connect(lambda _: self._number_wait.start())
         amounts.addWidget(self._number)

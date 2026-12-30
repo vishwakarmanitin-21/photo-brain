@@ -18,6 +18,7 @@ A local-first Windows desktop application for cleaning and organizing large batc
 - **Three Verdicts** — KEEP (organized folder), ARCHIVE (safe move), DELETE (Recycle Bin)
 - **Full Undo** — reverse the last apply operation with one click
 - **Session Persistence** — close the app and resume your review session later
+- **Quick to scan again** — looks only at new and changed photos, and keeps what you decided. A stopped scan goes on where it was
 - **Performance** — handles 5,000+ photos without freezing the UI (background workers)
 
 ## Requirements
@@ -306,7 +307,8 @@ photo-brain/
       clutter.py                # Tells screenshots, documents and graphics from photos
       video.py                  # Frames, length, date and fingerprints of a video
       thumbnails.py             # Thumbnail cache management
-      session_store.py          # SQLite persistence layer (schema v13)
+      session_store.py          # SQLite persistence layer (schema v14)
+      findings.py               # What earlier scans found, so a new scan only looks at new photos
       people.py                 # Tells people apart: groups the faces of a folder
       family.py                 # Which photos the family is in, and how they look there
       known_people.py           # Remembers the family on this PC, and forgets it

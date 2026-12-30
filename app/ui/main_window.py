@@ -27,10 +27,11 @@ from app.core.auto_shortlist import Amount
 from app.core.copy_out import CopyResult, copy_groups
 from app.core.faces import can_match_faces
 from app.core.family import FolderPeople
+from app.core.findings import Notes
 from app.core.known_people import KnownPeople
 from app.core.scanner import read_missing_prints
 from app.core.session_store import SessionStore
-from app.core.models import SessionStatus, Verdict
+from app.core.models import DEFAULT_PHASH_THRESHOLD, SessionStatus, Verdict
 from app.core.thumbnails import (
     PreviewCache, ThumbnailCache, valid_keys as thumbnail_valid_keys,
 )
@@ -128,11 +129,12 @@ class MainWindow(QMainWindow):
         self.preview_workers: set[PreviewWorker] = set()
         self._known_people = KnownPeople()
         self._folder_people: FolderPeople | None = None     # of the open folder, once asked for
+        self._count_before = 0      # how many photos to keep, chosen before a new scan
 
         # Settings defaults — seeded from saved preferences so choices persist
         # across launches (UX-13).
         self._settings = AppSettings()
-        self._phash_threshold = self._settings.threshold(11)
+        self._phash_threshold = self._settings.threshold(DEFAULT_PHASH_THRESHOLD)
         self._keep_per_cluster = self._settings.keep_per_cluster(2)
         self._event_gap_hours = self._settings.event_gap_hours(4.0)
         self._face_detection_enabled = self._settings.face_detection(True)
@@ -268,31 +270,22 @@ class MainWindow(QMainWindow):
             self.store.close()
         self.store = SessionStore(db_path)
 
-        # Never destroy saved review work on a Start Scan misclick.
-        existing = self.store.get_session()
-        if existing and existing.status == SessionStatus.SCANNING:
-            # Leftover from a scan the app never finished (e.g. power loss).
-            # A SCANNING session cannot hold review decisions or an undo
-            # journal, so there is nothing to warn about — just clear it.
-            log.info("Clearing crash-leftover SCANNING session %s", existing.id)
-            self.store.delete_session_data(existing.id)
-            existing = None
-        if existing:
-            decision_count = self.store.count_user_decisions(existing.id)
+        # The scan before stays until the new one is complete, and the user's decisions
+        # are carried over. Only what was sorted can't be put back after that.
+        existing = self._last_complete_session()
+        self._count_before = self._settings.count(existing.id) if existing else 0
+        if existing and self.store.get_apply_log(existing.id):
             reply = QMessageBox.warning(
                 self,
-                "Replace Previous Session?",
-                "This folder already has a PhotoBrain session with "
-                f"{decision_count} manual photo decision(s).\n\n"
-                "Starting a new scan will permanently remove its saved review "
-                "progress and undo journal. Files already moved will not be "
-                "changed.\n\nContinue?",
+                "Look Through This Folder Again?",
+                "You sorted photos in this folder before. They stay where they are, but after "
+                "looking through the folder again PhotoBrain can no longer put them back.\n\n"
+                "Your other decisions are kept. Continue?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return
-            self.store.delete_session_data(existing.id)
 
         self.session_id = uuid.uuid4().hex[:12]
         self.store.create_session(
@@ -324,6 +317,14 @@ class MainWindow(QMainWindow):
         self.scan_worker.scan_error.connect(self._on_scan_error)
         self.scan_worker.start()
 
+    def _last_complete_session(self):
+        """The last scan of this folder that was completed. What a scan left behind that
+        never got that far (after a power cut, say) is cleared away: it holds no decisions."""
+        while (session := self.store.get_session()) and session.status in (SessionStatus.NEW, SessionStatus.SCANNING):
+            log.info("Clearing the unfinished session %s", session.id)
+            self.store.delete_session_data(session.id)
+        return session
+
     def _ensure_scan_worker_stopped(self, timeout_ms: int = 10000) -> bool:
         """Cancel a running scan worker and wait for it to exit.
 
@@ -351,6 +352,8 @@ class MainWindow(QMainWindow):
         self.scan_view.stop_timer()
         self.scan_view.show_completed()
         log.info("Scan finished — showing the final check")
+        if self._count_before:
+            self._settings.save_count(self.session_id, self._count_before)
         self.final_check_view.reset()
         self._show_safely(self._load_final_check)
         if not self.scan_worker.can_read_faces:
@@ -385,9 +388,10 @@ class MainWindow(QMainWindow):
         self.thumb_cache = ThumbnailCache(get_thumb_dir(folder))
         self.preview_cache = PreviewCache(get_preview_dir(folder))
 
-        session = self.store.get_session()
+        session = self._last_complete_session()
         if not session:
-            QMessageBox.information(self, "No Session", "No previous session found.")
+            QMessageBox.information(self, "Not Looked Through Yet",
+                                    "PhotoBrain has not finished looking through this folder. Please start a scan.")
             return
 
         self.session_id = session.id
@@ -396,14 +400,8 @@ class MainWindow(QMainWindow):
         self._event_gap_hours = session.event_gap_hours
         self._face_detection_enabled = session.face_detection_enabled
 
-        if session.status in (SessionStatus.SCANNED, SessionStatus.REVIEWING, SessionStatus.APPLIED):
-            self.final_check_view.reset()
-            self._show_safely(self._load_final_check)
-        else:
-            QMessageBox.information(
-                self, "Session Incomplete",
-                "The previous session did not complete scanning. Please start a new scan.",
-            )
+        self.final_check_view.reset()
+        self._show_safely(self._load_final_check)
 
     # ── Final check ──────────────────────────────────────
 
@@ -452,6 +450,7 @@ class MainWindow(QMainWindow):
                 prints = store.get_face_prints(session_id)
                 missing = read_missing_prints(photos, prints, report)
                 store.save_face_prints(session_id, missing)
+                store.save_notes(Notes({}, {}, {p.sha256: missing[p.id] for p in photos if p.sha256 and missing.get(p.id)}))
                 return FolderPeople(photos, {**prints, **missing}, self._known_people.everyone())
 
             self._folder_people = run_with_progress(self, "Finding the people in your photos…", find)

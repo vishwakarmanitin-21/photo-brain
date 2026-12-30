@@ -5,7 +5,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Optional
 
-from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
+from app.core.models import DEFAULT_PHASH_THRESHOLD, Photo, Cluster, Event, Verdict, DupType, FaceDistance
 from app.core.clutter import clutter_certainty
 from app.core.companions import without_live_clips
 from app.core.hashing import compute_sha256, compute_phash, decode_once
@@ -18,6 +18,7 @@ from app.core.clustering import build_clusters, group_by_sha256
 from app.core import faces, video
 from app.core.faces import detect_faces, analyze_expressions, analyze_photo
 from app.core.events import extract_exif_datetime, build_events
+from app.core.findings import FACES, LOOK, FileNote, Findings
 from app.util.memory import total_memory_gb
 from app.util.paths import SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS, is_video
 
@@ -58,35 +59,63 @@ def compute_hashes(
     filepaths: list[str],
     progress_cb: Optional[ProgressCallback] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    findings: Optional[Findings] = None,
 ) -> list[Photo]:
-    """Create Photo objects and compute SHA256 for each file."""
+    """Create Photo objects and compute SHA256 for each file, unless it is known from before."""
+    findings = findings or Findings()
     photos = []
     total = len(filepaths)
-    for i, fp in enumerate(filepaths):
-        if cancel_check and cancel_check():
-            return photos
 
-        sha = compute_sha256(fp)
+    def read(path: str) -> tuple[Optional[str], int, int]:
         try:
             # The file can vanish between collection and here (sync clients
             # dehydrating placeholders) — never abort a whole scan for it.
-            file_size = os.path.getsize(fp)
+            state = os.stat(path)
         except OSError:
-            file_size = 0
-        photo = Photo(
-            id=uuid.uuid4().hex[:12],
-            filepath=fp,
-            filename=os.path.basename(fp),
-            file_size=file_size,
-            sha256=sha,
-            scan_order=i,
-        )
-        photos.append(photo)
+            return compute_sha256(path), 0, 0
+        known = findings.content_of(path, state.st_size, state.st_mtime_ns)
+        return known or compute_sha256(path), state.st_size, state.st_mtime_ns
 
-        if progress_cb and (i % 50 == 0 or i == total - 1):
-            progress_cb(i + 1, total, photo.filename)
+    with ThreadPoolExecutor(max_workers=_READERS) as pool:
+        for start in range(0, total, _READ_AT_ONCE):
+            for i, (sha, file_size, changed_ns) in enumerate(pool.map(read, filepaths[start:start + _READ_AT_ONCE]), start):
+                if cancel_check and cancel_check():
+                    return photos
+                fp = filepaths[i]
+                photo = Photo(
+                    id=uuid.uuid4().hex[:12],
+                    filepath=fp,
+                    filename=os.path.basename(fp),
+                    file_size=file_size,
+                    sha256=sha,
+                    scan_order=i,
+                )
+                photos.append(photo)
+                if sha and changed_ns and findings.content_of(fp, file_size, changed_ns) is None:
+                    findings.note_file(fp, FileNote(file_size, changed_ns, sha))
+                if progress_cb and (i % 50 == 0 or i == total - 1):
+                    progress_cb(i + 1, total, photo.filename)
 
     return photos
+
+
+# Few readers, because a hard disk gets slower when it has to jump between many files;
+# and few files at once, so that a scan can be stopped soon.
+_READERS = 4
+_READ_AT_ONCE = 64
+
+
+def _recall(groups: list[list[Photo]], stage: str, findings: Findings, apply: Callable[[list[Photo], dict], None],
+            ) -> list[list[Photo]]:
+    """Give photos what is known about them. Returns the groups that have to be looked at."""
+    new = []
+    for group in groups:
+        found = findings.recall(group[0].sha256, stage)
+        if found is None:
+            new.append(group)
+        else:
+            apply(group, found)
+    return new
 
 
 def _look_at(filepath: str) -> dict:
@@ -118,6 +147,7 @@ def fingerprint_and_score(
     progress_cb: Optional[ProgressCallback] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
     workers: Optional[int] = None,
+    findings: Optional[Findings] = None,
 ) -> None:
     """Compute pHash + quality score for each SHA group from one decode.
 
@@ -134,8 +164,17 @@ def fingerprint_and_score(
     if not groups:
         return
 
+    def apply(group: list[Photo], found: dict) -> None:
+        for p in group:
+            for name, value in found.items():
+                setattr(p, name, value)
+
+    findings = findings or Findings()
+    groups = _recall(groups, LOOK, findings, apply)
     workers = workers or face_worker_count()
-    done = 0
+    done = total - sum(map(len, groups))
+    if progress_cb and done:
+        progress_cb(done, total, photos[0].filename)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_to_group = {
             pool.submit(_look_at, group[0].filepath): group
@@ -152,10 +191,9 @@ def fingerprint_and_score(
                 log.warning("Fingerprint/score failed for %s: %s",
                             group[0].filepath, e)
                 found = _UNREADABLE
-
-            for p in group:
-                for name, value in found.items():
-                    setattr(p, name, value)
+            if found is not _UNREADABLE:        # it may be readable next time
+                findings.note(group[0].sha256, LOOK, found)
+            apply(group, found)
 
             done += len(group)
             if progress_cb and (done % 50 < len(group) or done == total):
@@ -223,6 +261,7 @@ def detect_and_analyze_faces(
     workers: Optional[int] = None,
     min_confidence: Optional[float] = None,
     with_prints: bool = False,
+    findings: Optional[Findings] = None,
 ) -> dict[str, int]:
     """Face detection + expression analysis for the whole library, in parallel.
 
@@ -247,8 +286,42 @@ def detect_and_analyze_faces(
     if min_confidence is not None:
         faces.set_min_confidence(min_confidence)
 
+    def apply(group: list[Photo], r: dict) -> None:
+        fd = FaceDistance(r["face_distance"])
+        n = len(group)
+        for p in group:
+            p.face_count = r["face_count"]
+            p.face_area_ratio = r["face_area_ratio"]
+            p.face_distance = fd
+            p.subject_isolation = r["subject_isolation"]
+            p.eyes_open_score = r["eyes_open"]
+            p.smile_score = r["smile"]
+            p.expression_naturalness = r["expression_naturalness"]
+            p.head_pose_frontal = r["head_pose_frontal"]
+            p.face_sharpness = r.get("face_sharpness", 0.0)
+            p.faces = r.get("faces", ())
+            p.face_prints = r.get("face_prints", b"")
+            p.still_at = r.get("still_at", p.still_at)
+            p.quality_score = rescore_with_faces(p)
+
+        if r["face_count"] > 0:
+            stats["faces_total"] += n
+            if fd == FaceDistance.CLOSE:
+                stats["faces_close"] += n
+            else:
+                stats["faces_far"] += n
+            if r["face_count"] >= 3:
+                stats["group_shots"] += n
+            stats["expressions_analyzed"] += n
+        else:
+            stats["faces_none"] += n
+
+    findings = findings or Findings()
+    groups = _recall(groups, FACES, findings, apply)
     workers = workers or face_worker_count()
-    done = 0
+    done = total - len(groups)
+    if progress_cb and done:
+        progress_cb(done, total, photos[0].filename)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         future_to_group = {
             pool.submit(analyze_photo, group[0].filepath, with_prints): group
@@ -269,37 +342,11 @@ def detect_and_analyze_faces(
                     "face_distance": "none", "subject_isolation": 0.0,
                     "eyes_open": 0.0, "smile": 0.0,
                     "expression_naturalness": 0.0, "head_pose_frontal": 0.0,
-                    "face_sharpness": 0.0, "faces": (),
+                    "face_sharpness": 0.0, "faces": (), "failed": True,
                 }
-
-            fd = FaceDistance(r["face_distance"])
-            n = len(group)
-            for p in group:
-                p.face_count = r["face_count"]
-                p.face_area_ratio = r["face_area_ratio"]
-                p.face_distance = fd
-                p.subject_isolation = r["subject_isolation"]
-                p.eyes_open_score = r["eyes_open"]
-                p.smile_score = r["smile"]
-                p.expression_naturalness = r["expression_naturalness"]
-                p.head_pose_frontal = r["head_pose_frontal"]
-                p.face_sharpness = r.get("face_sharpness", 0.0)
-                p.faces = r.get("faces", ())
-                p.face_prints = r.get("face_prints", b"")
-                p.still_at = r.get("still_at", p.still_at)
-                p.quality_score = rescore_with_faces(p)
-
-            if r["face_count"] > 0:
-                stats["faces_total"] += n
-                if fd == FaceDistance.CLOSE:
-                    stats["faces_close"] += n
-                else:
-                    stats["faces_far"] += n
-                if r["face_count"] >= 3:
-                    stats["group_shots"] += n
-                stats["expressions_analyzed"] += n
-            else:
-                stats["faces_none"] += n
+            if "failed" not in r:
+                findings.note(group[0].sha256, FACES, r)
+            apply(group, r)
 
             done += 1
             if progress_cb and (done % 10 == 0 or done == total):
@@ -427,15 +474,20 @@ def extract_dates(
     photos: list[Photo],
     progress_cb: Optional[ProgressCallback] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    findings: Optional[Findings] = None,
 ) -> int:
     """Extract EXIF datetime for each photo. Returns count of photos with dates."""
+    findings = findings or Findings()
     total = len(photos)
     dated = 0
     for i, photo in enumerate(photos):
         if cancel_check and cancel_check():
             return dated
 
-        dt = video.taken_at(photo.filepath) if photo.is_video else extract_exif_datetime(photo.filepath)
+        dt = findings.date_of(photo.filepath)
+        if dt is None:
+            dt = video.taken_at(photo.filepath) if photo.is_video else extract_exif_datetime(photo.filepath)
+            findings.note_date(photo.filepath, dt)
         if dt:
             photo.exif_datetime = dt
             dated += 1
@@ -454,7 +506,7 @@ def build_photo_events(
 
 
 def run_clustering(
-    photos: list[Photo], threshold: int = 8
+    photos: list[Photo], threshold: int = DEFAULT_PHASH_THRESHOLD
 ) -> tuple[list[Cluster], dict[str, list[Photo]]]:
     """Delegate to clustering module."""
     return build_clusters(photos, threshold)

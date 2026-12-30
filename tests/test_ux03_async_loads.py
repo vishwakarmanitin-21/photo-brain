@@ -90,11 +90,11 @@ class CancelFeedbackTests(unittest.TestCase):
         self.addCleanup(view.deleteLater)
         view.show_cancelling()
         self.assertFalse(view._cancel_btn.isEnabled())
-        self.assertEqual("Cancelling…", view._cancel_btn.text())
+        self.assertEqual("Stopping…", view._cancel_btn.text())
         # reset restores it for the next scan.
         view.reset()
         self.assertTrue(view._cancel_btn.isEnabled())
-        self.assertEqual("Cancel", view._cancel_btn.text())
+        self.assertEqual("Stop for now", view._cancel_btn.text())
 
 
 if __name__ == "__main__":

@@ -3,10 +3,13 @@ import logging
 
 from PySide6.QtCore import QThread, Signal
 
+from app.core.findings import Findings, carry_decisions
 from app.core.pipeline import PHASE_FIND, AnalysisOptions, PipelineHooks, analyze
+from app.core.faces import can_match_faces
 from app.core.scanner import collect_files
 from app.core.session_store import SessionStore
-from app.core.models import SessionStatus
+from app.core.models import DEFAULT_PHASH_THRESHOLD, SessionStatus
+from app.util.paths import is_video
 
 log = logging.getLogger("photobrain.scan_worker")
 
@@ -24,7 +27,7 @@ class ScanWorker(QThread):
         source_folder: str,
         store: SessionStore,
         session_id: str,
-        phash_threshold: int = 11,
+        phash_threshold: int = DEFAULT_PHASH_THRESHOLD,
         keep_per_cluster: int = 2,
         event_gap_hours: float = 4.0,
         face_detection_enabled: bool = True,
@@ -130,9 +133,23 @@ class ScanWorker(QThread):
         )
         if self.face_detection_enabled:
             self.can_read_faces = self._check_face_tools()
-        result = analyze(files, options, hooks, self._is_cancelled)
+        findings = Findings(
+            self.store.load_notes(), self.store.save_notes,
+            face_settings=f"{self.face_min_confidence:g}/{int(can_match_faces())}",
+            remember_faces=self.can_read_faces)
+        try:
+            result = analyze(files, options, hooks, self._is_cancelled, findings)
+        finally:
+            findings.save()     # also of a scan that was stopped
         if result is None or self._cancelled:
             return False
+        before = self.store.get_other_sessions(self.session_id)
+        for old in before[:1]:
+            carried = carry_decisions(
+                self.store.get_photos_by_session(old),
+                {c.id for c in self.store.get_clusters_by_session(old) if c.applied},
+                result.photos, result.clusters, result.cluster_photos)
+            log.info("Kept %d decisions from the scan before", carried)
 
         # Persist everything
         self.store.update_photos_batch(result.photos)
@@ -143,6 +160,11 @@ class ScanWorker(QThread):
         self.store.insert_events_batch(self.session_id, result.events)
         self.store.update_session_status(self.session_id, SessionStatus.SCANNED)
         self.store.update_session_progress(self.session_id, len(files), len(files))
+        for old in before:      # only now: a scan that is stopped changes nothing
+            self.store.delete_session_data(old)
+        noted = self.store.load_notes().files
+        self.store.drop_notes_except(
+            [*files, *(path for path in noted if not self.with_videos and is_video(path))])
 
         log.info(
             "Scan complete: %d photos, %d clusters, %d events, %d exact dupes",

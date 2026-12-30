@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, fields
 from typing import Callable, Optional
 
 from app.core.faces import DEFAULT_FACE_MIN_CONFIDENCE
+from app.core.findings import Findings
 from app.core.models import Cluster, Event, Photo, SessionState
 from app.core.scanner import (
     assign_verdicts, build_photo_events, compute_hashes, detect_and_analyze_faces,
@@ -79,8 +80,10 @@ def analyze(
     options: Optional[AnalysisOptions] = None,
     hooks: Optional[PipelineHooks] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    findings: Optional[Findings] = None,
 ) -> Optional[AnalysisResult]:
-    """Run every analysis phase over `files`. Returns None if cancelled."""
+    """Run every analysis phase over `files`. Returns None if cancelled. `findings`: what
+    earlier scans found; without it every file is looked at."""
     options = options or AnalysisOptions()
     hooks = hooks or PipelineHooks()
     cancelled = cancel_check or (lambda: False)
@@ -93,7 +96,7 @@ def analyze(
         return report
 
     hooks.phase(PHASE_COPIES)
-    photos = compute_hashes(files, reporter("Hashing", "hashed"), cancelled)
+    photos = compute_hashes(files, reporter("Hashing", "hashed"), cancelled, findings)
     if cancelled():
         return None
     sha_counts: dict[str, int] = {}
@@ -105,7 +108,7 @@ def analyze(
     hooks.hashed(photos)
 
     hooks.phase(PHASE_FOCUS)
-    fingerprint_and_score(photos, reporter("Scoring", "phash_computed", "scored"), cancelled)
+    fingerprint_and_score(photos, reporter("Scoring", "phash_computed", "scored"), cancelled, findings=findings)
     if cancelled():
         return None
 
@@ -115,6 +118,7 @@ def analyze(
         face_stats = detect_and_analyze_faces(
             photos, reporter("Faces"), cancelled,
             min_confidence=options.face_min_confidence, with_prints=options.face_prints,
+            findings=findings,
         )
         if cancelled():
             return None
@@ -123,7 +127,7 @@ def analyze(
             hooks.stat("faces_detected" if name == "faces_total" else name, face_stats[name])
 
     hooks.phase(PHASE_DATES)
-    extract_dates(photos, reporter("Dates"), cancelled)
+    extract_dates(photos, reporter("Dates"), cancelled, findings)
     if cancelled():
         return None
 

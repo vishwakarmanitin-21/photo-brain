@@ -7,6 +7,7 @@ from PySide6.QtCore import Signal, Qt, QThread
 
 from app.ui import theme
 from app.util.cloud_files import download_size, size_text
+from app.version import APP_VERSION
 from app.util.paths import has_existing_session, SKIP_DIRS, SUPPORTED_EXTENSIONS, VIDEO_EXTENSIONS
 
 _COLUMN_WIDTH = 600
@@ -128,6 +129,13 @@ class SetupView(theme.ThemedWidget):
         settings_btn.clicked.connect(self.settings_requested.emit)
         buttons.addWidget(settings_btn)
         layout.addLayout(buttons)
+        self._again_label = self.label(
+            theme.SMALL_PT, soft=True,
+            text="“Find my best photos” looks only at what is new or changed since the last time, "
+                 "and keeps what you decided.")
+        self._again_label.setWordWrap(True)
+        self._again_label.setVisible(False)
+        layout.addWidget(self._again_label)
         layout.addSpacing(26)
 
         # First-run guidance: what the app does and what it will create (UX-15).
@@ -148,6 +156,7 @@ class SetupView(theme.ThemedWidget):
         note = self.label(
             theme.SMALL_PT, soft=True,
             text="PhotoBrain keeps its notes in a small .photobrain folder beside your photos.\n"
+                 f"Version {APP_VERSION}. "
                  "Created by Nitin Vishwakarma (vishwakarma.nitin@gmail.com)")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -190,15 +199,21 @@ class SetupView(theme.ThemedWidget):
             self._stop_count()
             self._count_label.setText("That folder doesn't exist.")
             self._scan_btn.setEnabled(False)
-            self._resume_btn.setVisible(False)
+            self._show_known(False)
             return
 
         self._folder_path = folder
         # Check for existing session (cheap, stays on the UI thread)
-        self._resume_btn.setVisible(has_existing_session(folder))
+        self._show_known(has_existing_session(folder))
         # Count files off the UI thread so a huge/network folder can't freeze
         # the app mid-click. Show immediate feedback while it runs.
         self._start_count(folder)
+
+    def _show_known(self, known: bool):
+        """Whether PhotoBrain has looked through this folder before."""
+        self._resume_btn.setVisible(known)
+        self._again_label.setVisible(known)
+        self._fit_column()
 
     def dragEnterEvent(self, event):
         mime = event.mimeData()

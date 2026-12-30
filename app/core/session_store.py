@@ -7,16 +7,17 @@ import threading
 from contextlib import contextmanager
 from dataclasses import astuple
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Iterable, Optional
 
+from app.core.findings import FileNote, Notes
 from app.core.models import (
-    Face, Photo, Cluster, Event, SessionState, ApplyLogEntry,
+    DEFAULT_PHASH_THRESHOLD, Face, Photo, Cluster, Event, SessionState, ApplyLogEntry,
     Verdict, DupType, FaceDistance, SessionStatus,
 )
 
 log = logging.getLogger("photobrain.session_store")
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 SCHEMA_V2 = """
 CREATE TABLE IF NOT EXISTS session (
@@ -110,6 +111,26 @@ CREATE TABLE IF NOT EXISTS apply_log (
 CREATE TABLE IF NOT EXISTS face_prints (
     photo_id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
+    prints BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS file_notes (
+    path TEXT PRIMARY KEY,
+    file_size INTEGER NOT NULL,
+    changed_ns INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    taken TEXT
+);
+
+CREATE TABLE IF NOT EXISTS findings (
+    sha256 TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (sha256, stage)
+);
+
+CREATE TABLE IF NOT EXISTS known_prints (
+    sha256 TEXT PRIMARY KEY,
     prints BLOB NOT NULL
 );
 
@@ -214,6 +235,29 @@ MIGRATION_V11_TO_V12 = [
 # Migration from v12 to v13: screenshots, pages and graphics (FEAT-11)
 MIGRATION_V12_TO_V13 = [
     "ALTER TABLE photos ADD COLUMN clutter REAL DEFAULT 0.0",
+]
+
+
+# Migration from v13 to v14: what earlier scans found (FEAT-19). Not part of a session, so
+# it outlives a new scan. known_prints identify people, like face_prints.
+MIGRATION_V13_TO_V14 = [
+    """CREATE TABLE IF NOT EXISTS file_notes (
+    path TEXT PRIMARY KEY,
+    file_size INTEGER NOT NULL,
+    changed_ns INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    taken TEXT
+)""",
+    """CREATE TABLE IF NOT EXISTS findings (
+    sha256 TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (sha256, stage)
+)""",
+    """CREATE TABLE IF NOT EXISTS known_prints (
+    sha256 TEXT PRIMARY KEY,
+    prints BLOB NOT NULL
+)""",
 ]
 
 
@@ -400,6 +444,13 @@ class SessionStore:
                     if "duplicate column" not in str(e).lower():
                         log.warning("Migration statement failed: %s", e)
             self._conn.commit()
+            version = 13
+
+        if version == 13:
+            log.info("Migrating database from v13 to v14 (add what earlier scans found)")
+            for sql in MIGRATION_V13_TO_V14:
+                self._conn.execute(sql)
+            self._conn.commit()
 
         self._conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         self._conn.commit()
@@ -428,7 +479,7 @@ class SessionStore:
 
     def create_session(
         self, session_id: str, source_folder: str,
-        threshold: int = 8, keep_count: int = 2,
+        threshold: int = DEFAULT_PHASH_THRESHOLD, keep_count: int = 2,
         event_gap_hours: float = 4.0, face_detection: bool = True,
     ) -> SessionState:
         now = datetime.now(timezone.utc).isoformat()
@@ -462,6 +513,11 @@ class SessionStore:
         if row is None:
             return None
         return self._row_to_session(row)
+
+    def get_other_sessions(self, session_id: str) -> list[str]:
+        """The sessions a finished scan takes the place of, newest first."""
+        return [row["id"] for row in self._conn.execute(
+            "SELECT id FROM session WHERE id<>? ORDER BY created_at DESC", (session_id,))]
 
     def update_session_status(self, session_id: str, status: SessionStatus):
         now = datetime.now(timezone.utc).isoformat()
@@ -625,6 +681,34 @@ class SessionStore:
                     for p in photos
                 ],
             )
+
+    # ── What earlier scans found ─────────────────────────
+
+    def load_notes(self) -> Notes:
+        return Notes(
+            {r["path"]: FileNote(r["file_size"], r["changed_ns"], r["sha256"], r["taken"])
+             for r in self._conn.execute("SELECT * FROM file_notes")},
+            {(r["sha256"], r["stage"]): r["data"] for r in self._conn.execute("SELECT * FROM findings")},
+            {r["sha256"]: r["prints"] for r in self._conn.execute("SELECT * FROM known_prints")})
+
+    def save_notes(self, notes: Notes):
+        with self._transaction() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO file_notes (path, file_size, changed_ns, sha256, taken) VALUES (?,?,?,?,?)",
+                [(path, n.file_size, n.changed_ns, n.sha256, n.taken) for path, n in notes.files.items()])
+            conn.executemany("INSERT OR REPLACE INTO findings (sha256, stage, data) VALUES (?,?,?)",
+                             [(sha, stage, data) for (sha, stage), data in notes.findings.items()])
+            conn.executemany("INSERT OR REPLACE INTO known_prints (sha256, prints) VALUES (?,?)",
+                             list(notes.prints.items()))
+
+    def drop_notes_except(self, paths: Iterable[str]):
+        """Forget what was found in files that are no longer in the folder."""
+        keep = set(paths)
+        with self._transaction() as conn:
+            gone = [(r["path"],) for r in conn.execute("SELECT path FROM file_notes") if r["path"] not in keep]
+            conn.executemany("DELETE FROM file_notes WHERE path=?", gone)
+            for table in ("findings", "known_prints"):
+                conn.execute(f"DELETE FROM {table} WHERE sha256 NOT IN (SELECT sha256 FROM file_notes)")
 
     # ── Face prints ──────────────────────────────────────
 
