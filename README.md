@@ -16,10 +16,14 @@ A local-first Windows desktop application for cleaning and organizing large batc
 - **Visual Review** — browse clusters of similar photos with color-coded thumbnails
 - **Keyboard-Driven** — fast review workflow with single-key shortcuts (K/A/D/R)
 - **Three Verdicts** — KEEP (organized folder), ARCHIVE (safe move), DELETE (Recycle Bin)
+- **A number, if you like** — keep the best 200, for example, with some from every event
+- **Compare faces** — everybody's face enlarged, shot under shot, to see who blinked
+- **Copy instead of move** — copy the photos you keep to another folder, by event if you like
+- **Readable for everyone** — light, dark and Windows' contrast themes, keyboard and screen reader
 - **Full Undo** — reverse the last apply operation with one click
 - **Session Persistence** — close the app and resume your review session later
 - **Quick to scan again** — looks only at new and changed photos, and keeps what you decided. A stopped scan goes on where it was
-- **Performance** — handles 5,000+ photos without freezing the UI (background workers)
+- **Performance** — 10,000 photos in one go: the first scan took 17 minutes on a 24-core PC, a second scan of the same folder 8 seconds
 
 ## Requirements
 
@@ -69,7 +73,7 @@ venv\Scripts\python scripts\build.py
 
 This produces:
 - `dist/PhotoBrain/` — folder with `PhotoBrain.exe` and all dependencies
-- `dist/PhotoBrain.zip` — zip archive (~150 MB) ready to share
+- `dist/PhotoBrain.zip` — zip archive (~200 MB) ready to share
 
 **To distribute:** Send the zip file to users. They extract it and run
 `PhotoBrain/PhotoBrain.exe` — no Python installation required. The face
@@ -299,6 +303,12 @@ photo-brain/
       hashing.py                # SHA256 + perceptual hash computation
       clustering.py             # Union-Find clustering algorithm
       scoring.py                # Image quality scoring (sharpness + brightness + faces + isolation)
+      auto_shortlist.py         # What to keep and what to set aside, and why
+      review_rules.py           # How the detailed review filters, sorts and names photos
+      arrange.py                # Folders for sorted photos: together, by event, or as they were
+      copy_out.py               # Copies chosen photos to another folder, originals untouched
+      companions.py             # RAW files, notes and Live Photo clips that go with a photo
+      face_columns.py           # The same person in the same column when comparing
       scanner.py                # Scan phase functions (hash, score, faces, dates, cluster, verdicts)
       pipeline.py               # The scan pipeline, shared by the app and the ranking scorecard
       ranking_eval.py           # Ranking scorecard: moments, labels, metrics, baseline gate
@@ -317,7 +327,14 @@ photo-brain/
       main_window.py            # Main window with screen navigation
       setup_view.py             # Home screen / folder selection
       scan_view.py              # Scan progress screen with live stats
-      review_view.py            # Photo review screen with filters
+      final_check_view.py       # The final check: what is kept and set aside, and why
+      review_view.py            # Detailed review with filters
+      photo_card.py             # One photo in the detailed review
+      key_guards.py             # Which control gets a key press in the detailed review
+      compare_dialog.py         # Shots side by side
+      face_strip.py             # Everybody's face enlarged, shot under shot
+      copy_dialog.py            # "Copy to a folder…"
+      theme.py                  # Colours for light, dark and Windows' contrast themes
       video_pane.py             # Plays a video in the full-size view
       people_dialog.py          # "Who is in your family?"
       name_card.py              # "Who is this?": a name or relation for one person
