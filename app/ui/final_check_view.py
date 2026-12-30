@@ -66,10 +66,12 @@ class FinalCheckView(theme.ThemedWidget):
         super().__init__(parent)
         self._photos: list[Photo] = []          # every photo of the folder
         self._pending: list[Photo] = []         # those not sorted yet, by time taken
+        self._pending_ids: set[str] = set()
         self._clusters: list[Cluster] = []
         self._by_id: dict[str, Photo] = {}
         self._by_amount: dict[Amount, dict[str, Suggestion]] = {}
         self._amount = Amount.BALANCED
+        self._moments: dict[str, list[str]] = {}    # by the shot suggested for it, the others of a moment
         self._family: Optional[Mapping[str, FamilyMatch]] = None    # None: everyone's photos
         self._people: Mapping[str, Mapping[Face, str]] = {}     # by photo, whose faces are in it
         self._person = ""                       # show only this person's photos; "": all
@@ -183,6 +185,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._grid.verdict_requested.connect(self._decide)
         self._grid.open_requested.connect(self._open_viewer)
         self._grid.compare_requested.connect(self._compare)
+        self._grid.swap_requested.connect(self._swap)
         self._grid.selection_changed.connect(self._refresh_actions)
         self._empty = self.label(theme.HEADING_PT, soft=True)
         self._empty.setAlignment(Qt.AlignCenter)
@@ -198,10 +201,13 @@ class FinalCheckView(theme.ThemedWidget):
         self._compare_btn = self.button("Compare with the kept shot", theme.style_secondary,
                                          "See both shots side by side (C)")
         self._compare_btn.clicked.connect(lambda: self._compare(self._first_selected()))
+        self._swap_btn = self.button("Keep this one instead", theme.style_secondary,
+                                      "Keeps this shot and sets the kept one of its moment aside (S)")
+        self._swap_btn.clicked.connect(lambda: self._swap(self._first_selected()))
         self._undo_btn = self.button("Undo", theme.style_secondary, "Undo your last change (Ctrl+Z)")
         self._undo_btn.clicked.connect(self.undo_last_change)
         self._selection_label = self.label(theme.SMALL_PT, soft=True)
-        for widget in (self._open_btn, self._compare_btn, self._undo_btn):
+        for widget in (self._open_btn, self._compare_btn, self._swap_btn, self._undo_btn):
             bottom.addWidget(widget)
         bottom.addSpacing(6)
         bottom.addWidget(self._selection_label, 1)
@@ -257,10 +263,12 @@ class FinalCheckView(theme.ThemedWidget):
         sorted_already = {c.id for c in clusters if c.applied}
         self._pending = sorted((p for p in self._photos if p.cluster_id not in sorted_already),
                                key=lambda p: (p.exif_datetime or "9999", p.filepath))
+        self._pending_ids = {p.id for p in self._pending}
         self._family = family
         self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
         self._amount = amount
+        self._find_moments()
         self._undo.clear()
         self._undo_sort_btn.setVisible(can_undo)
         self._show_whose()
@@ -291,6 +299,7 @@ class FinalCheckView(theme.ThemedWidget):
         self._people_note.setVisible(False)
         self._show_people(people)
         self._by_amount = {a: suggest(self._photos, a, family) for a in Amount}
+        self._find_moments()
         apply_suggestions(self._pending, self.suggestions())
         self._show_whose()
         self._show_tab(self._first_tab())
@@ -461,11 +470,13 @@ class FinalCheckView(theme.ThemedWidget):
         ids = self._grid.selected_ids()
         self._open_btn.setEnabled(bool(ids))
         self._compare_btn.setEnabled(len(ids) == 1 and self._better(ids[0]) is not None)
+        self._swap_btn.setEnabled(len(ids) == 1 and self._can_swap(ids[0]) is not None)
         self._undo_btn.setEnabled(bool(self._undo))
         if len(ids) > 1:
             text = f"{len(ids):,} selected. K keeps, A sets aside."
         elif ids:
-            text = f"{self._by_id[ids[0]].filename}. K keeps, A sets aside, Enter views large."
+            swap = " S keeps it instead of the kept shot." if self._swap_btn.isEnabled() else ""
+            text = f"{self._by_id[ids[0]].filename}. K keeps, A sets aside.{swap}"
         else:
             text = "Click a photo to select it, double-click to view it large."
         self._selection_label.setText(text)
@@ -480,15 +491,35 @@ class FinalCheckView(theme.ThemedWidget):
         ids = self._grid.selected_ids()
         return ids[0] if ids else ""
 
+    def _find_moments(self) -> None:
+        self._moments = {}
+        for photo_id, suggestion in self.suggestions().items():
+            if suggestion.better_photo_id:
+                self._moments.setdefault(suggestion.better_photo_id, []).append(photo_id)
+
     def _better(self, photo_id: str) -> Optional[Photo]:
+        """The shot kept instead of this one: the app's pick, or the one the user chose over it."""
         suggestion = self.suggestions().get(photo_id)
-        return self._by_id.get(suggestion.better_photo_id) if suggestion and suggestion.better_photo_id else None
+        if suggestion is None:
+            return None
+        pick = suggestion.better_photo_id or photo_id
+        others = [self._by_id[i] for i in (pick, *self._moments.get(pick, ())) if i != photo_id and i in self._by_id]
+        kept = next((p for p in others if p.verdict == Verdict.KEEP), None)
+        return kept or (self._by_id.get(pick) if pick != photo_id else None)
+
+    def _can_swap(self, photo_id: str) -> Optional[Photo]:
+        """The kept shot this one could take the place of. Not one that was sorted already."""
+        photo, better = self._by_id.get(photo_id), self._better(photo_id)
+        if photo is None or better is None or photo.verdict == Verdict.KEEP or better.verdict != Verdict.KEEP:
+            return None
+        return better if better.id in self._pending_ids else None
 
     # ── changing decisions ──
     def _choose_amount(self, amount: Amount) -> None:
         if amount == self._amount:
             return
         self._amount = amount
+        self._find_moments()
         apply_suggestions(self._pending, self.suggestions())
         self._show_tab(self._tab)
         self.amount_changed.emit(amount.value)
@@ -503,6 +534,17 @@ class FinalCheckView(theme.ThemedWidget):
         photos = [self._by_id[i] for i in ids]
         before = {p.id: (p.verdict, p.user_override) for p in photos}
         for photo in photos:
+            photo.verdict, photo.user_override = verdict, True
+        self._remember(before)
+
+    def _swap(self, photo_id: str) -> None:
+        """Keep this shot instead of the one kept for its moment, as one change."""
+        better = self._can_swap(photo_id)
+        if better is None:
+            return
+        pair = ((self._by_id[photo_id], Verdict.KEEP), (better, Verdict.ARCHIVE))
+        before = {p.id: (p.verdict, p.user_override) for p, _ in pair}
+        for photo, verdict in pair:
             photo.verdict, photo.user_override = verdict, True
         self._remember(before)
 
@@ -541,7 +583,8 @@ class FinalCheckView(theme.ThemedWidget):
             return
         viewer = PhotoViewer(photos, start, on_verdict=lambda photo, verdict: self._decide([photo.id], verdict),
                              on_undo=self.undo_last_change, parent=self, reason_for=self._reason,
-                             names_for=lambda photo: self._people.get(photo.id, {}))
+                             names_for=lambda photo: self._people.get(photo.id, {}),
+                             on_swap=lambda photo: self._swap(photo.id))
         viewer.exec()
         self._grid.select(viewer.current_photo().id)
 

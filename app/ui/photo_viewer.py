@@ -65,7 +65,7 @@ class _Load(QRunnable):
 
 class PhotoViewer(QDialog):
     def __init__(self, photos: list[Photo], start_index: int = 0,
-                 on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None):
+                 on_verdict=None, on_undo=None, parent=None, reason_for=None, names_for=None, on_swap=None):
         super().__init__(parent)
         self.setWindowTitle("PhotoBrain — photo")
         self.setWindowFlags(self.windowFlags() | Qt.Window | Qt.WindowMaximizeButtonHint)
@@ -73,6 +73,7 @@ class PhotoViewer(QDialog):
         self._index = max(0, min(start_index, len(photos) - 1))
         self._on_verdict = on_verdict
         self._on_undo = on_undo
+        self._on_swap = on_swap     # keep this one instead of the kept shot of its moment
         self._reason_for = reason_for or (lambda photo: "")
         self._names_for = names_for or (lambda photo: {})     # whose the faces are, by face
         self._faces_shown = False
@@ -218,7 +219,8 @@ class PhotoViewer(QDialog):
         photo = self.current_photo()
         self._stop_video()
         self._play_btn.setVisible(photo.is_video)
-        self._help.setText(VIDEO_HELP if photo.is_video else VIEWER_HELP)
+        text = VIDEO_HELP if photo.is_video else VIEWER_HELP
+        self._help.setText(f"S: keep this one instead of the kept shot  ·  {text}" if self._on_swap else text)
         self._mark_faces()
         cached = self._screen_images.get(photo.id)
         if cached is not None and not cached.isNull():
@@ -274,6 +276,9 @@ class PhotoViewer(QDialog):
             else:
                 photo.verdict = _KEY_VERDICT[key]
                 photo.user_override = True
+            self._update_info()
+        elif key == Qt.Key_S and self._on_swap and not mods & (Qt.ControlModifier | Qt.AltModifier):
+            self._on_swap(self.current_photo())
             self._update_info()
         elif key in (Qt.Key_Right, Qt.Key_PageDown):
             self._go(1)

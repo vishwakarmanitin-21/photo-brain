@@ -73,6 +73,8 @@ def _rating(score: float) -> int:
 class _PhotoPanel(QFrame):
     """One photo in the compare row: large image, stats, verdict buttons."""
 
+    only_this_requested = Signal()      # keep this one and set the others aside
+
     def __init__(self, photo: Photo, is_best: bool, image_px: int, reason: str = "", parent=None):
         super().__init__(parent)
         self.photo = photo
@@ -124,11 +126,19 @@ class _PhotoPanel(QFrame):
             people.setAlignment(Qt.AlignCenter)
             layout.addWidget(people)
 
+        self._only_btn = QPushButton("Keep only this one")
+        self._only_btn.setToolTip("Keeps this shot and sets the others shown here aside")
+        theme.style_primary(self._only_btn)
+        self._only_btn.setAutoDefault(False)
+        self._only_btn.clicked.connect(self.only_this_requested.emit)
+        layout.addWidget(self._only_btn)
+
         btn_row = QHBoxLayout()
         for label, verdict in [("Keep", Verdict.KEEP),
                                ("Set aside", Verdict.ARCHIVE),
                                ("Delete", Verdict.DELETE)]:
             btn = QPushButton(label)
+            btn.setAutoDefault(False)
             btn.setStyleSheet(
                 f"background-color: {_VERDICT_COLOR[verdict]}; color: white; "
                 "padding: 4px 10px; border-radius: 3px;")
@@ -196,8 +206,8 @@ class CompareDialog(QDialog):
 
         layout = QVBoxLayout(self)
         header = QLabel(
-            "Pick the keeper — set each photo, then close. "
-            "Ctrl+Z in the review screen undoes it. Wheel to zoom, drag to pan, "
+            "Pick the keeper with “Keep only this one”, or set each photo, then close. "
+            "Ctrl+Z afterwards undoes it. Wheel to zoom, drag to pan, "
             "double-click for 100% — every photo follows, so you compare the same spot.")
         header.setStyleSheet("color: #555;")
         layout.addWidget(header)
@@ -215,6 +225,7 @@ class CompareDialog(QDialog):
             panel = _PhotoPanel(p, is_best=(p.id == best_id), image_px=image_px,
                                 reason=(reasons or {}).get(p.id, ""))
             self._panels.append(panel)
+            panel.only_this_requested.connect(lambda chosen=panel: self._keep_only(chosen))
             row.addWidget(panel)
         scroll.setWidget(row_widget)
         layout.addWidget(scroll, stretch=1)
@@ -249,6 +260,10 @@ class CompareDialog(QDialog):
     def _show_faces(self, on: bool):
         for panel in self._panels:
             panel.view.set_marks(face_marks(panel.photo) if on else [])
+
+    def _keep_only(self, chosen: _PhotoPanel):
+        for panel in self._panels:
+            panel._set(Verdict.KEEP if panel is chosen else Verdict.ARCHIVE)
 
     def _mirror_view(self, source, relative_zoom: float, cx: float, cy: float):
         for panel in self._panels:

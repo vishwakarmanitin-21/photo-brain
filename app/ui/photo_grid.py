@@ -263,6 +263,7 @@ class PhotoGrid(QListView):
     verdict_requested = Signal(list, object)    # photo ids, Verdict
     open_requested = Signal(str)
     compare_requested = Signal(str)
+    swap_requested = Signal(str)                # keep this one instead of the kept shot
     selection_changed = Signal()
 
     _KEYS = {Qt.Key_K: Verdict.KEEP, Qt.Key_A: Verdict.ARCHIVE}
@@ -367,5 +368,7 @@ class PhotoGrid(QListView):
             self.open_requested.emit(ids[0])
         elif ids and plain and event.key() == Qt.Key_C:
             self.compare_requested.emit(ids[0])
+        elif len(ids) == 1 and plain and event.key() == Qt.Key_S:
+            self.swap_requested.emit(ids[0])
         else:
             super().keyPressEvent(event)
