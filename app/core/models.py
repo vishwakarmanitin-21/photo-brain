@@ -5,6 +5,9 @@ from typing import Optional
 
 from app.util.paths import is_video
 
+# Photos whose fingerprints differ by at most this many of 64 bits are near-duplicates.
+DEFAULT_PHASH_THRESHOLD = 11
+
 
 class Verdict(Enum):
     KEEP = "KEEP"
@@ -119,7 +122,7 @@ class SessionState:
     updated_at: str = ""
     total_files: int = 0
     scanned_files: int = 0
-    phash_threshold: int = 11
+    phash_threshold: int = DEFAULT_PHASH_THRESHOLD
     keep_per_cluster: int = 2
     last_apply_log: Optional[str] = None
     event_gap_hours: float = 4.0

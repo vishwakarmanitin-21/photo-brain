@@ -10,23 +10,18 @@ from app.core.faces import (
 class _Shape:
     """Minimal stand-in for a mediapipe blendshape category."""
 
-    def __init__(self, score: float):
-        self.score = score
+    def __init__(self, name: str, score: float):
+        self.category_name, self.score = name, score
 
 
 def _face(eyes_open: float, smile: float = 0.0) -> list:
-    """Build a 46-entry blendshape list for one face.
-
-    Index 9/10 are blink left/right (blink = 1 - eyes_open); index 44/45 are
-    smile left/right; all other expression indices are left at 0 (neutral).
-    """
-    shapes = [_Shape(0.0) for _ in range(46)]
-    blink = 1.0 - eyes_open
-    shapes[9] = _Shape(blink)
-    shapes[10] = _Shape(blink)
-    shapes[44] = _Shape(smile)
-    shapes[45] = _Shape(smile)
-    return shapes
+    """One face's expressions: blink = 1 - eyes_open, a smile, the others neutral.
+    In no particular order: they are found by name (RANK-08)."""
+    scores = dict.fromkeys(("jawOpen", "mouthFunnel"), 0.0)
+    for side in ("Left", "Right"):
+        scores.update({f"mouthSmile{side}": smile, f"eyeBlink{side}": 1.0 - eyes_open,
+                       f"eyeSquint{side}": 0.0, f"mouthFrown{side}": 0.0, f"browDown{side}": 0.0})
+    return [_Shape(name, score) for name, score in scores.items()]
 
 
 class WorstLeaningTests(unittest.TestCase):

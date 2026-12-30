@@ -10,14 +10,12 @@ from app.core.faces import (
 )
 
 
-class _Shape:
-    """Stub blendshape category with a .score, like mediapipe's output."""
-    def __init__(self, score):
-        self.score = score
+_AWKWARD = ("eyeSquintLeft", "eyeSquintRight", "mouthFrownLeft", "mouthFrownRight", "jawOpen", "mouthFunnel",
+            "browDownLeft", "browDownRight")
 
 
-def _neutral_blendshapes(n=52):
-    return [_Shape(0.0) for _ in range(n)]
+def _neutral_blendshapes():
+    return dict.fromkeys(_AWKWARD, 0.0)
 
 
 class IsolationTests(unittest.TestCase):
@@ -72,14 +70,11 @@ class ExpressionNaturalnessTests(unittest.TestCase):
 
     def test_frown_reduces_naturalness(self):
         shapes = _neutral_blendshapes()
-        shapes[30] = _Shape(1.0)   # mouthFrownLeft
-        shapes[31] = _Shape(1.0)   # mouthFrownRight
+        shapes["mouthFrownLeft"] = shapes["mouthFrownRight"] = 1.0
         self.assertLess(_compute_expression_naturalness(shapes), 1.0)
 
     def test_result_is_clamped_to_unit_range(self):
-        shapes = _neutral_blendshapes()
-        for i in (19, 20, 25, 30, 31, 32, 1, 2):
-            shapes[i] = _Shape(1.0)  # everything awkward at once
+        shapes = dict.fromkeys(_AWKWARD, 1.0)    # everything awkward at once
         v = _compute_expression_naturalness(shapes)
         self.assertGreaterEqual(v, 0.0)
         self.assertLessEqual(v, 1.0)

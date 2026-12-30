@@ -8,7 +8,7 @@ from typing import Optional
 import numpy as np
 
 from app.core.hashing import hamming_distance
-from app.core.models import Photo, Cluster, DupType
+from app.core.models import DEFAULT_PHASH_THRESHOLD, Photo, Cluster, DupType
 
 log = logging.getLogger("photobrain.clustering")
 
@@ -102,7 +102,7 @@ def group_by_sha256(photos: list[Photo]) -> dict[str, list[Photo]]:
 
 
 def build_clusters(
-    photos: list[Photo], threshold: int = 11,
+    photos: list[Photo], threshold: int = DEFAULT_PHASH_THRESHOLD,
     max_time_gap_seconds: Optional[float] = NEAR_DUP_MAX_TIME_GAP_SECONDS,
 ) -> tuple[list[Cluster], dict[str, list[Photo]]]:
     """Full clustering pipeline.

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon
 
 from app.ui.main_window import MainWindow
+from app.version import APP_VERSION
 
 
 def _icon_path() -> str:
@@ -36,6 +37,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("PhotoBrain")
     app.setOrganizationName("PhotoBrain")
+    app.setApplicationVersion(APP_VERSION)
 
     # Fusion honours the system palette, so the app follows the Windows
     # light/dark setting instead of forcing a light look (UX-13). Panels that

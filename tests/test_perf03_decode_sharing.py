@@ -18,6 +18,10 @@ class DecodeOnceTests(unittest.TestCase):
         found = [faces.FaceBox(10, 10, 40, 40, 0.9, True),
                  faces.FaceBox(90, 10, 40, 40, 0.9, False)]
 
+        neutral = [SimpleNamespace(category_name=name, score=0.0) for name in (
+            "eyeBlinkLeft", "eyeBlinkRight", "mouthSmileLeft", "mouthSmileRight", "eyeSquintLeft", "eyeSquintRight",
+            "mouthFrownLeft", "mouthFrownRight", "jawOpen", "mouthFunnel", "browDownLeft", "browDownRight")]
+
         def _fake_find(rgb):
             seen["detect_rgb"] = rgb
             return found
@@ -25,7 +29,7 @@ class DecodeOnceTests(unittest.TestCase):
         def _fake_read(rgb, boxes):
             seen["expr_rgb"] = rgb
             seen["expr_boxes"] = boxes
-            return [([SimpleNamespace(score=0.0)] * 52, None), None]
+            return [(neutral, None), None]
 
         with patch("app.core.faces.read_image",
                    return_value=fake_bgr) as mock_read, \

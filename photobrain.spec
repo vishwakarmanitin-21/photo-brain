@@ -4,7 +4,26 @@ import os
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
+
+sys.path.insert(0, SPECPATH)
+from app.version import APP_VERSION
+
 block_cipher = None
+
+# What Windows shows under Properties > Details.
+_numbers = tuple(int(n) for n in APP_VERSION.split('.')) + (0,)
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=_numbers, prodvers=_numbers),
+    kids=[
+        StringFileInfo([StringTable('040904B0', [
+            StringStruct('FileDescription', 'PhotoBrain'), StringStruct('ProductName', 'PhotoBrain'),
+            StringStruct('FileVersion', APP_VERSION), StringStruct('ProductVersion', APP_VERSION),
+        ])]),
+        VarFileInfo([VarStruct('Translation', [0x0409, 1200])]),
+    ])
 
 # Collect mediapipe data files and dynamic libs
 mediapipe_datas = collect_data_files('mediapipe')
@@ -70,6 +89,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='PhotoBrain',
+    version=version_info,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

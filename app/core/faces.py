@@ -374,8 +374,14 @@ def _compute_isolation(face_areas: list[float]) -> float:
     return round(primary_area / total_area, 4) if total_area > 0 else 1.0
 
 
-def _compute_expression_naturalness(blendshapes) -> float:
-    """Compute expression naturalness score (0.0-1.0) from 52 blendshapes.
+def _by_name(face_shapes) -> dict[str, float]:
+    """How strong each expression of a face is. By name, never by position: another
+    version of the model may order them differently, and nobody would notice."""
+    return {shape.category_name: shape.score for shape in face_shapes}
+
+
+def _compute_expression_naturalness(shapes: dict[str, float]) -> float:
+    """Compute expression naturalness score (0.0-1.0) from a face's expressions.
 
     Penalizes awkward/unflattering expressions:
     - eyeSquint: squinting into sun
@@ -386,31 +392,13 @@ def _compute_expression_naturalness(blendshapes) -> float:
 
     Returns 1.0 for natural, relaxed expressions; lower for awkward ones.
     """
-    try:
-        # Extract relevant blendshapes (by index)
-        eye_squint_left = blendshapes[19].score if len(blendshapes) > 19 else 0.0
-        eye_squint_right = blendshapes[20].score if len(blendshapes) > 20 else 0.0
-        mouth_frown_left = blendshapes[30].score if len(blendshapes) > 30 else 0.0
-        mouth_frown_right = blendshapes[31].score if len(blendshapes) > 31 else 0.0
-        jaw_open = blendshapes[25].score if len(blendshapes) > 25 else 0.0
-        mouth_funnel = blendshapes[32].score if len(blendshapes) > 32 else 0.0
-        brow_down_left = blendshapes[1].score if len(blendshapes) > 1 else 0.0
-        brow_down_right = blendshapes[2].score if len(blendshapes) > 2 else 0.0
-
-        # Apply penalty formula
-        naturalness = 1.0
-        naturalness -= 0.08 * (eye_squint_left + eye_squint_right) / 2.0
-        naturalness -= 0.10 * (mouth_frown_left + mouth_frown_right) / 2.0
-        naturalness -= 0.05 * jaw_open
-        naturalness -= 0.04 * mouth_funnel
-        naturalness -= 0.03 * max(brow_down_left, brow_down_right)
-
-        # Clamp to [0.0, 1.0]
-        return max(0.0, min(1.0, naturalness))
-
-    except (IndexError, AttributeError) as e:
-        log.warning("Failed to compute expression naturalness: %s", e)
-        return 0.0
+    naturalness = 1.0
+    naturalness -= 0.08 * (shapes["eyeSquintLeft"] + shapes["eyeSquintRight"]) / 2.0
+    naturalness -= 0.10 * (shapes["mouthFrownLeft"] + shapes["mouthFrownRight"]) / 2.0
+    naturalness -= 0.05 * shapes["jawOpen"]
+    naturalness -= 0.04 * shapes["mouthFunnel"]
+    naturalness -= 0.03 * max(shapes["browDownLeft"], shapes["browDownRight"])
+    return max(0.0, min(1.0, naturalness))
 
 
 def _compute_head_pose_frontal(matrix) -> float:
@@ -538,19 +526,16 @@ def _extract_blendshape_scores(face_blendshapes, facial_transformation_matrixes=
     frontal_values: list[float] = []
 
     for i, face_shapes in enumerate(face_blendshapes):
+        shapes = _by_name(face_shapes)
         # Eyes open = 1.0 - blink (blink 0=open, 1=closed)
-        blink_left = face_shapes[9].score if len(face_shapes) > 9 else 0.0
-        blink_right = face_shapes[10].score if len(face_shapes) > 10 else 0.0
-        eyes_open = 1.0 - (blink_left + blink_right) / 2.0
+        eyes_open = 1.0 - (shapes["eyeBlinkLeft"] + shapes["eyeBlinkRight"]) / 2.0
         eyes_values.append(max(0.0, eyes_open))
 
         # Smile = average of left and right
-        smile_left = face_shapes[44].score if len(face_shapes) > 44 else 0.0
-        smile_right = face_shapes[45].score if len(face_shapes) > 45 else 0.0
-        smile_values.append((smile_left + smile_right) / 2.0)
+        smile_values.append((shapes["mouthSmileLeft"] + shapes["mouthSmileRight"]) / 2.0)
 
         # Expression naturalness
-        naturalness_values.append(_compute_expression_naturalness(face_shapes))
+        naturalness_values.append(_compute_expression_naturalness(shapes))
 
         # Head pose frontal (if matrices available)
         if facial_transformation_matrixes and i < len(facial_transformation_matrixes):
@@ -785,7 +770,8 @@ def analyze_photo(filepath: str, with_prints: bool = False) -> dict:
     face is found, sparing the expensive landmarker on scenery shots.
 
     Decodes the image and finds its faces once, and reuses both for expression
-    analysis (PERF-03).
+    analysis (PERF-03). "failed" is set if something went wrong, so that nobody takes
+    it for a photo without faces later.
     """
     if is_video(filepath):
         return _analyze_video(filepath, with_prints)
@@ -814,6 +800,8 @@ def _analyze_video(filepath: str, with_prints: bool) -> dict:
     with_faces = [entry for entry in looks if entry[2]["face_count"] > 0]
     if not with_faces:
         nobody = _analyze_picture(None, filepath, False)
+        if looks and not any("failed" in look for _, _, look in looks):
+            del nobody["failed"]
         return nobody | ({"still_at": max(looks)[2]["still_at"]} if looks else {})
     ranked = [look for _, _, look in sorted(with_faces, key=lambda entry: entry[:2], reverse=True)]
     best = ranked[0]
@@ -843,14 +831,14 @@ def _analyze_picture(img, filepath: str, with_prints: bool) -> dict:
         "face_prints": b"",
     }
     if img is None or img.shape[0] == 0 or img.shape[1] == 0:
-        return result
+        return result | {"failed": True}
     rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
 
     try:
         boxes = find_faces(rgb)
     except Exception as e:
         log.warning("Face detection failed for %s: %s", filepath, e)
-        return result
+        return result | {"failed": True}
     face_count, area, dist, isolation = _summarize_faces(boxes, rgb.shape)
     result["face_count"] = face_count
     result["face_area_ratio"] = area
@@ -869,6 +857,7 @@ def _analyze_picture(img, filepath: str, with_prints: bool) -> dict:
             result["head_pose_frontal"] = frontal
         except Exception as e:
             log.warning("Expression analysis failed for %s: %s", filepath, e)
+            result["failed"] = True
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         sharpness = [one_face_sharpness(gray, box) for box in boxes]
         result["face_sharpness"] = average_face_sharpness(
@@ -879,6 +868,7 @@ def _analyze_picture(img, filepath: str, with_prints: bool) -> dict:
                 result["face_prints"] = make_face_prints(img, rgb, boxes).tobytes()
             except Exception as e:
                 log.warning("Describing faces failed for %s: %s", filepath, e)
+                result["failed"] = True
     return result
 
 

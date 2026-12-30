@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from app.core.arrange import Arrange
+from app.core.models import DEFAULT_PHASH_THRESHOLD
 from app.ui import theme
 from app.util.recycle_bin import recycle_bin_room
 from app.workers.task_worker import TaskWorker
@@ -16,7 +17,7 @@ from app.workers.task_worker import TaskWorker
 # The number stays available under "Advanced" for power users.
 GROUPING_PRESETS = [
     ("Only near-identical", 8),
-    ("Similar shots (recommended)", 11),
+    ("Similar shots (recommended)", DEFAULT_PHASH_THRESHOLD),
     ("Loose grouping", 24),
 ]
 
@@ -140,7 +141,7 @@ class FreeSpaceDialog(QDialog):
 class SettingsDialog(QDialog):
     def __init__(
         self,
-        threshold: int = 11,
+        threshold: int = DEFAULT_PHASH_THRESHOLD,
         event_gap_hours: float = 4.0,
         face_detection_enabled: bool = True,
         parent=None,
