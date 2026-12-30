@@ -72,7 +72,7 @@
     <li><b>Tried on a real folder (30 December 2026).</b> In your November folder you changed 6 of 58 groups of similar shots and nothing else, then sorted all 315 files. None was lost.</li>
     <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Since version 0.12.0 it is the only screen: the old detailed review is gone, any photo is found by its name, and viewing photos no longer fills the memory.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
-    <li><b>What is left needs Nitin:</b> the public release: free signing of the program, and screenshots he is happy to show.</li>
+    <li><b>What is left needs Nitin:</b> the public release: a free Microsoft Store account, and screenshots he is happy to show.</li>
   </ul>
 
   <h2>Needs Nitin</h2>
@@ -1991,8 +1991,8 @@ const ITEMS = [
   {
     id: "ADOPT-02",
     title: "The distribution story currently ends at a SmartScreen wall",
-    nitin: "**Before a public launch: apply for free code signing at SignPath.** It needs an account in your name. No hurry, the launch is on hold.",
-    left: "Apply for free code signing, then publish a signed version.",
+    nitin: "**Open a free developer account at the Microsoft Store** (15 to 30 minutes, with an ID and a selfie). The steps are in the vault's Runbooks. Claude recommends the Store instead of SignPath.",
+    left: "Nitin's Store account; then the Store package (MSIX) with the name the Store gives it, a try-out on another PC, and his yes to publish.",
     name: "No Windows warning when people download it",
     status: "in-progress",
     priority: "P1",
@@ -2003,10 +2003,10 @@ const ITEMS = [
     plainSummary: "Windows warns people away from the download because the app isn't signed.",
     benefit: "A stranger can install it without an alarming warning.",
     ifIgnored: "Many people who click Download stop at the warning.",
-    summary: "Done: `upx=False` in the spec (the classic Defender/VirusTotal false-positive pattern; size is irrelevant next to mediapipe) and the \"More info → Run anyway\" step is documented in the README. Remaining, in order: **SignPath Foundation application** (needs Nitin — free OSS code signing, account + repo linkage), then a signed GitHub Release, then the **winget** community manifest (requires a published release to point at).",
+    summary: "ROUTE CHANGED 2026-12-30. SignPath Foundation (free signing) was the plan. Its terms ask for 'a certain verifiable reputation' and an earlier release, and several small projects report on GitHub that they were declined in 2026 for too little visibility, one of them the same day. PhotoBrain has no stars and no release, so an application now would most likely fail; it can be made later. RECOMMENDED: the Microsoft Store. Registration is free for individuals, Microsoft signs an MSIX package itself, and its own table says 'no warnings'. Paid ways are worse: a certificate costs $150 or more a year and Windows still warns at first; Microsoft's own signing service takes individuals only from the USA and Canada. NOT CONFIRMED: that India is among the Store's 'nearly 200 markets', and what the reviewer says about a program that may open all files. Done before: `upx=False` in the spec, and the step past the warning is in the README. Later: winget.",
     createdAt: "2026-07-11",
     trigger: "The picks are measured (RANK-01). Recommended: launch once My family was tried on a real folder (FEAT-08).",
-    reviewNote: "2026-12-30: P0 to P1, because it only blocks the launch and the launch waits for RANK-01. Read in SignPath's terms: no part of the project may be proprietary (so ADOPT-11 comes first), the build must run automatically from the public code, sign-in needs a second factor, and the publisher shown is 'SignPath Foundation'. Not confirmed: whether Windows stops warning at once or only after a number of downloads.",
+    reviewNote: "2026-12-30: the former order (SignPath first) was Claude's advice and was wrong for a project nobody knows yet. Sources: signpath.org/terms, learn.microsoft.com (code-signing-options, whats-new-individual-developer, store-policies 7.20).",
     updatedAt: "2026-12-30",
   },
   {
@@ -2045,7 +2045,7 @@ const ITEMS = [
   {
     id: "ADOPT-04",
     title: "README has no visuals and the repo has no shopfront",
-    left: "The app shows its version (0.12.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
+    left: "The app shows its version (0.12.0). The package for others now carries every licence text and a privacy page, and can no longer contain the face-matching file by mistake. Missing: screenshots with photos you are happy to show in public, a description and a release.",
     name: "A GitHub page people understand, with a download",
     status: "in-progress",
     priority: "P2",
