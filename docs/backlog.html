@@ -69,7 +69,7 @@
     <li><b>It shortlists photos and videos by itself.</b> Screenshots, papers and graphics are listed apart. Nothing moves before your check.</li>
     <li><b>It knows your family by name.</b> It can keep only their photos, or show everything of one person. This works on a PC that has the face-matching file.</li>
     <li><b>Its picks are measured against yours now (30 December 2026).</b> It kept one of your best shots in 29 of 34 groups; by luck it would be about 19. Most of those groups began as Claude's suggestions, so a real folder is the next test.</li>
-    <li><b>The final check has caught up with the best apps (30 December 2026):</b> swap a pick in one click, see every face large, keep a chosen number, copy instead of move. Version 0.9.0 has all of it.</li>
+    <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, and you can copy instead of move. Version 0.10.0 has all of it.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
     <li><b>What is left needs Nitin:</b> trying My family on a real folder, and then the public release.</li>
   </ul>
@@ -124,10 +124,33 @@
 //   anything else (summary, progress, files ...) is shown under "Technical details"
 const ITEMS = [
   {
+    id: "UX-33",
+    title: "The detailed review is a second, older screen for the same job",
+    name: "Remove the detailed review screen",
+    status: "open",
+    priority: "P2",
+    severity: "Medium",
+    category: "ux",
+    kind: "tech",
+    effort: "M (~3 days)",
+    plainSummary: "Before PhotoBrain decided by itself, you went through every group by hand on this screen. The final check does that job now.",
+    benefit: "One screen to learn, and nothing left that asks you to do the app's work.",
+    ifIgnored: "It sits quietly under More. It costs upkeep, and it is a second place where decisions can be made.",
+    nitin: "**Say yes to removing the old detailed review**, once you have used the new final check on a folder. Claude recommends it.",
+    left: "Waits for Nitin's try-out of the new final check (UX-32).",
+    summary: "From the review of the whole app that Nitin asked for on 2026-12-30 ('do we need to keep it?'). Since UX-32 the link is under More. Only there: searching by file name, filters by faces, quality and event, the CSV export, and marking a photo straight for the Recycle Bin. Everything else is in the final check. PROPOSED: remove app/ui/review_view.py (1,843 lines) with its tests; keep a small search by file name in the final check if he misses it. The rest of that review: choosing a folder, the scan, the question before sorting and the last page are short already; choosing the same folder again at every start was the one step worth cutting (done in UX-32).",
+    files: ["app/ui/review_view.py", "app/ui/main_window.py", "app/ui/final_check_view.py"],
+    createdAt: "2026-12-30",
+    updatedAt: "2026-12-30",
+  },
+  {
     id: "UX-32",
     title: "The final check shows the same photo in two tabs without saying so",
     name: "Make the tabs of the final check explain themselves",
-    status: "open",
+    shipNote: "Every photo is in exactly one list now: Similar shots, Single photos kept, Others set aside, Not photos. Similar shots stand side by side, the kept one in green, everybody's face cut out below and what is weaker about the others in a few words; a click keeps another one. The unsure ones come first with a mark. Whose photos and how many are behind one button, rare actions behind More. Compare large closes when you choose and has no scores and no Delete. The start page offers the last folder. The wording of differences rests on limits set by Claude and looked at on two folders. MEASURED on the November folder (copy of its notes): opens in 0.1 s, 58 rows, 19 decisions marked of 315 files; his five earlier changes were still there. 5,000 moments open in under 5 s (test). Whole path tried on copies: change, undo, copy out, restart, sort, put back, free space, nothing lost. Not known yet: whether Nitin finds it quicker.",
+    shippedBy: "0ab3476",
+    shippedAt: "2026-12-30",
+    status: "shipped",
     priority: "P1",
     severity: "Medium",
     category: "ux",
@@ -151,7 +174,7 @@ const ITEMS = [
     category: "ranking",
     kind: "bug",
     effort: "S (~1 day)",
-    plainSummary: "City lights at night are set aside as 'Too dark'. They are listed under Worth a look, so you can still save them.",
+    plainSummary: "City lights at night are set aside as 'Too dark'. They are marked 'Please check', so you can still save them.",
     benefit: "Night views survive without your help.",
     ifIgnored: "You save them by hand in the final check.",
     left: "One example so far. It needs a few more night photos to set a safe limit.",
@@ -1957,7 +1980,7 @@ const ITEMS = [
   {
     id: "ADOPT-04",
     title: "README has no visuals and the repo has no shopfront",
-    left: "The app shows its version (0.9.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
+    left: "The app shows its version (0.10.0). Missing: screenshots with photos you are happy to show in public, a description and a release.",
     name: "A GitHub page people understand, with a download",
     status: "in-progress",
     priority: "P2",
