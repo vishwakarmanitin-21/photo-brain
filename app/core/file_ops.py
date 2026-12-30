@@ -3,20 +3,25 @@ import os
 import csv
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, Mapping, Optional
 
 from send2trash import send2trash
 
+from app.core.companions import Companions, renamed_like
+from app.core.copy_out import copy_photos
 from app.core.models import Photo, Verdict, DupType, ApplyLogEntry
 from app.core.session_store import SessionStore
 from app.util.paths import (
     KEEP_FOLDER, DUPLICATES_FOLDER, NOT_PHOTOS_FOLDER, SET_ASIDE_FOLDER, OUTPUT_FOLDERS,
     get_output_dir, get_log_dir, resolve_collision,
-    extended_path, move_no_overwrite, copy_no_overwrite,
+    extended_path, move_no_overwrite,
 )
 
 log = logging.getLogger("photobrain.file_ops")
+
+_RECYCLED_AT_ONCE = 50
 
 
 def export_photos(
@@ -29,24 +34,8 @@ def export_photos(
     someone without moving or altering the library. `progress(done, total)` is
     called as it goes. Returns (copied, errors).
     """
-    os.makedirs(dest_dir, exist_ok=True)
-    copied = 0
-    errors = 0
-    for number, photo in enumerate(photos):
-        if progress:
-            progress(number, len(photos))
-        try:
-            src = os.path.normpath(photo.filepath)
-            if not os.path.isfile(extended_path(src)):
-                log.warning("Export source missing: %s", src)
-                errors += 1
-                continue
-            copy_no_overwrite(src, os.path.join(dest_dir, photo.filename))
-            copied += 1
-        except Exception as e:
-            log.error("Failed to export %s: %s", photo.filepath, e)
-            errors += 1
-    return copied, errors
+    result = copy_photos([(photo, dest_dir) for photo in photos], photos, progress)
+    return result.copied + result.there_already, result.failed
 
 
 def find_last_copy_deletions(photos: list[Photo]) -> list[Photo]:
@@ -76,15 +65,18 @@ class FileOperator:
     def apply_verdicts(
         self, photos: list[Photo],
         progress: Optional[Callable[[int, int], None]] = None,
+        places: Optional[Mapping[str, str]] = None,
     ) -> tuple[int, int]:
-        """Move/delete photos based on verdicts.
+        """Move/delete photos based on verdicts, each with the files that belong to it.
 
         - KEEP: moved to 03_KEEP folder
         - ARCHIVE: moved to archive folders (safe, reversible)
         - DELETE: sent to system Recycle Bin (not reversible from app)
         - REVIEW: skipped
 
-        `progress(done, total)` is called as it goes. Returns (processed_count, error_count).
+        `places`: by photo id, the subfolder of 03_KEEP and the others it goes to
+        (app.core.arrange). `progress(done, total)` is called as it goes.
+        Returns (processed_count, error_count).
         """
         entries: list[ApplyLogEntry] = []
         self.processed_cluster_ids.clear()
@@ -92,6 +84,8 @@ class FileOperator:
         processed = 0
         errors = 0
         now = datetime.now(timezone.utc).isoformat()
+        companions = Companions(
+            p.filepath for p in [*self.store.get_photos_by_session(self.session_id), *photos])
 
         for number, photo in enumerate(photos):
             if progress:
@@ -112,6 +106,7 @@ class FileOperator:
                     errors += 1
                     continue
 
+                extras = companions.of(filepath)
                 if photo.verdict == Verdict.DELETE:
                     entry = ApplyLogEntry(
                         photo_id=photo.id,
@@ -126,7 +121,16 @@ class FileOperator:
                 else:
                     # KEEP or ARCHIVE — move to destination folder
                     dest_folder_name = self._get_dest_folder(photo)
-                    dest_dir = get_output_dir(self.source_folder, dest_folder_name)
+                    dest_dir = os.path.join(
+                        get_output_dir(self.source_folder, dest_folder_name),
+                        (places or {}).get(photo.id, ""),
+                    ).rstrip(os.sep)
+                    if os.path.normcase(os.path.dirname(filepath)) == os.path.normcase(os.path.normpath(dest_dir)):
+                        # Moved by an earlier attempt that failed for another photo.
+                        if photo.cluster_id:
+                            self.processed_cluster_ids.add(photo.cluster_id)
+                        continue
+                    os.makedirs(extended_path(dest_dir), exist_ok=True)
                     dest_path = os.path.join(dest_dir, photo.filename)
                     dest_path = resolve_collision(dest_path)
 
@@ -167,6 +171,12 @@ class FileOperator:
                 if photo.cluster_id:
                     self.processed_cluster_ids.add(photo.cluster_id)
                 processed += 1
+                for extra in extras:
+                    try:
+                        entries.append(self._take_along(extra, entry))
+                    except OSError as e:
+                        log.error("Failed to take %s along: %s", extra, e)
+                        errors += 1
 
             except Exception as e:
                 log.error("Failed to process %s: %s", photo.filepath, e)
@@ -200,6 +210,28 @@ class FileOperator:
         log.info("Apply complete: %d processed, %d errors", processed, errors)
         return processed, errors
 
+    def _take_along(self, extra: str, photo_entry: ApplyLogEntry) -> ApplyLogEntry:
+        """Move a file that belongs to a photo after it. Its journal row has no photo id."""
+        recycle = photo_entry.verdict == Verdict.DELETE.value
+        entry = replace(
+            photo_entry, photo_id="", db_id=None, original_path=extra,
+            destination_path=photo_entry.destination_path if recycle else resolve_collision(
+                renamed_like(extra, photo_entry.original_path, photo_entry.destination_path)))
+        self.store.insert_apply_log_entry(self.session_id, entry)
+        try:
+            if recycle:
+                send2trash(extra)
+            else:
+                moved_to = move_no_overwrite(extra, entry.destination_path)
+                if moved_to != entry.destination_path:
+                    entry.destination_path = moved_to
+                    self.store.update_apply_log_destination(entry.db_id, moved_to)
+        except OSError:
+            if os.path.exists(extended_path(extra)):
+                self.store.delete_apply_log_entry(entry.db_id)
+            raise
+        return entry
+
     @property
     def applied_cluster_ids(self) -> set[str]:
         """Clusters with completed work and no failed file operations."""
@@ -213,7 +245,9 @@ class FileOperator:
             return NOT_PHOTOS_FOLDER
         return DUPLICATES_FOLDER if photo.dup_type == DupType.EXACT else SET_ASIDE_FOLDER
 
-    def _write_logs(self, entries: list[ApplyLogEntry], timestamp: str):
+    def _write_logs(self, all_entries: list[ApplyLogEntry], timestamp: str):
+        entries = all_entries
+        photos = [e for e in all_entries if e.photo_id]
         log_dir = get_log_dir(self.source_folder)
         safe_ts = timestamp.replace(":", "-").replace(".", "-")[:19]
 
@@ -257,20 +291,20 @@ class FileOperator:
                     for e in entries
                 ],
                 "summary": {
-                    "total_processed": len(entries),
-                    "kept": sum(1 for e in entries if e.verdict == "KEEP"),
-                    "archived": sum(1 for e in entries if e.verdict == "ARCHIVE"),
-                    "deleted": sum(1 for e in entries if e.verdict == "DELETE"),
+                    "total_processed": len(photos),
+                    "kept": sum(1 for e in photos if e.verdict == "KEEP"),
+                    "archived": sum(1 for e in photos if e.verdict == "ARCHIVE"),
+                    "deleted": sum(1 for e in photos if e.verdict == "DELETE"),
                     "archived_dupes": sum(
-                        1 for e in entries
+                        1 for e in photos
                         if e.destination_folder == DUPLICATES_FOLDER
                     ),
                     "set_aside": sum(
-                        1 for e in entries
+                        1 for e in photos
                         if e.destination_folder == SET_ASIDE_FOLDER
                     ),
                     "not_photos": sum(
-                        1 for e in entries
+                        1 for e in photos
                         if e.destination_folder == NOT_PHOTOS_FOLDER
                     ),
                 },
@@ -285,7 +319,7 @@ class FileOperator:
     def undo_last_apply(
         self, progress: Optional[Callable[[int, int], None]] = None,
     ) -> tuple[int, int]:
-        """Undo the last apply by moving files back. Returns (restored, skipped)."""
+        """Undo the last apply by moving files back. Returns (restored, skipped) photos."""
         entries = self.store.get_apply_log(self.session_id)
         if not entries:
             return 0, 0
@@ -302,7 +336,7 @@ class FileOperator:
                 # Cannot undo permanent deletes (sent to Recycle Bin)
                 if entry.verdict == "DELETE":
                     log.info("Skipping deleted file (in Recycle Bin): %s", entry.original_path)
-                    skipped += 1
+                    skipped += bool(entry.photo_id)
                     if entry.db_id is not None:
                         # Recycle Bin operations cannot be retried by app Undo;
                         # the end-of-run JSON remains the permanent audit log.
@@ -318,12 +352,12 @@ class FileOperator:
                         self.store.update_photo_path(
                             entry.photo_id, entry.original_path,
                         )
-                        restored += 1
+                        restored += bool(entry.photo_id)
                         if entry.db_id is not None:
                             resolved_entry_ids.append(entry.db_id)
                     else:
                         log.warning("File no longer at destination: %s", entry.destination_path)
-                        skipped += 1
+                        skipped += bool(entry.photo_id)
                     continue
 
                 # Ensure original directory exists
@@ -340,7 +374,7 @@ class FileOperator:
                         "Original path occupied, restored to: %s", restore_path
                     )
                 self.store.update_photo_path(entry.photo_id, restore_path)
-                restored += 1
+                restored += bool(entry.photo_id)
                 if entry.db_id is not None:
                     resolved_entry_ids.append(entry.db_id)
 
@@ -352,14 +386,59 @@ class FileOperator:
         # available and can retry them later.
         self.store.delete_apply_log_entries(resolved_entry_ids)
 
-        # Clean up empty output directories
-        for folder_name in OUTPUT_FOLDERS:
-            folder_path = os.path.join(self.source_folder, folder_name)
-            if os.path.isdir(folder_path) and not os.listdir(folder_path):
-                try:
-                    os.rmdir(folder_path)
-                except OSError:
-                    pass
-
+        self._remove_empty_folders(entries)
         log.info("Undo complete: %d restored, %d skipped", restored, skipped)
         return restored, skipped
+
+    def _remove_empty_folders(self, entries: list[ApplyLogEntry]) -> None:
+        """Remove the folders the photos were sorted into, those that are empty now."""
+        tops = {os.path.normcase(os.path.join(os.path.normpath(self.source_folder), name)) for name in OUTPUT_FOLDERS}
+        emptied = {os.path.normpath(os.path.dirname(e.destination_path)) for e in entries
+                   if e.verdict != Verdict.DELETE.value} | tops
+        for folder in sorted(emptied, key=len, reverse=True):
+            while any(os.path.normcase(folder) == top or os.path.normcase(folder).startswith(top + os.sep) for top in tops):
+                try:
+                    os.rmdir(extended_path(folder))     # refuses a folder with anything in it
+                except OSError:
+                    break
+                folder = os.path.dirname(folder)
+
+    def set_aside_entries(self) -> list[ApplyLogEntry]:
+        """What was sorted into the folders for weaker shots and copies and is still there.
+
+        Not 06_NOT_PHOTOS: a bill or an ID card can be in it.
+        """
+        return [e for e in self.store.get_apply_log(self.session_id)
+                if e.destination_folder in (DUPLICATES_FOLDER, SET_ASIDE_FOLDER)
+                and os.path.isfile(extended_path(e.destination_path))]
+
+    def recycle_set_aside(
+        self, progress: Optional[Callable[[int, int], None]] = None,
+    ) -> tuple[int, int]:
+        """Move the set-aside photos to the Recycle Bin (FEAT-21). Returns (photos moved, failed).
+
+        They leave the journal, since only Windows can bring them back from there.
+        """
+        entries = self.set_aside_entries()
+        gone: list[ApplyLogEntry] = []
+        for start in range(0, len(entries), _RECYCLED_AT_ONCE):
+            if progress:
+                progress(start, len(entries))
+            some = entries[start:start + _RECYCLED_AT_ONCE]
+            try:
+                send2trash([os.path.normpath(e.destination_path) for e in some])
+            except Exception:       # one file in use stops them all: try each by itself
+                for entry in some:
+                    if os.path.exists(extended_path(entry.destination_path)):
+                        try:
+                            send2trash(os.path.normpath(entry.destination_path))
+                        except Exception as error:
+                            log.error("Failed to recycle %s: %s", entry.destination_path, error)
+            gone += [e for e in some if not os.path.exists(extended_path(e.destination_path))]
+        self.store.delete_apply_log_entries([e.db_id for e in gone])
+        photos = [e.photo_id for e in gone if e.photo_id]
+        self.store.purge_photos(self.session_id, photos)
+        self._remove_empty_folders(gone)
+        failed = sum(bool(e.photo_id) for e in entries) - len(photos)
+        log.info("Recycled %d set-aside photos, %d failed", len(photos), failed)
+        return len(photos), failed

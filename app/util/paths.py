@@ -138,7 +138,11 @@ def move_no_overwrite(src: str, dest_path: str) -> str:
                 counter += 1
                 candidate = f"{stem}_{counter}{ext}"
                 continue
-            shutil.copy2(extended_path(src), extended_path(candidate))
+            try:
+                shutil.copy2(extended_path(src), extended_path(candidate))
+            except BaseException:
+                os.remove(extended_path(candidate))     # ours, and only half a photo
+                raise
             os.remove(extended_path(src))
             return candidate
         counter += 1
@@ -151,7 +155,11 @@ def copy_no_overwrite(src: str, dest_path: str) -> str:
     Unlike move_no_overwrite this leaves the source in place — used to export
     a copy of the keepers to a folder the user picks, so their originals are
     untouched. Returns the destination actually used (suffixed _1, _2, ... on
-    a name clash)."""
-    candidate = resolve_collision(dest_path)
-    shutil.copy2(extended_path(src), extended_path(candidate))
-    return candidate
+    a name clash). A copy that is cut short never looks like a finished one."""
+    unfinished = dest_path + ".part"
+    try:
+        shutil.copy2(extended_path(src), extended_path(unfinished))
+        return move_no_overwrite(unfinished, dest_path)
+    finally:
+        if os.path.exists(extended_path(unfinished)):
+            os.remove(extended_path(unfinished))

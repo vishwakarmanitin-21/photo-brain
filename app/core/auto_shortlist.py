@@ -76,6 +76,7 @@ _CROWD = 8
 _CROWD_SEEN = 0.75
 
 _FACES_BLURRED = "Faces blurred"
+EXACT_COPY = "Exact copy"
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
 
@@ -306,7 +307,7 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
 
     def set_aside_for(photo: Photo, better: Photo, fault: Optional[str]) -> Suggestion:
         if photo.sha256 and photo.sha256 == better.sha256:
-            return Suggestion(Verdict.ARCHIVE, "Exact copy", better_photo_id=better.id)
+            return Suggestion(Verdict.ARCHIVE, EXACT_COPY, better_photo_id=better.id)
         close = (fault is None
                  and photo.cluster_id != better.cluster_id
                  and in_moment[better.id] - in_moment[photo.id] <= _CLOSE_CALL_GAP)
@@ -386,7 +387,7 @@ def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMat
         better = kept.get(video.sha256 or "") or kept.get(video.cluster_id or "")
         match = family.get(video.id) if family is not None else None
         if better is not None:
-            reason = "Exact copy" if video.sha256 and video.sha256 == better.sha256 else "Smaller copy of a video"
+            reason = EXACT_COPY if video.sha256 and video.sha256 == better.sha256 else "Smaller copy of a video"
             result[video.id] = Suggestion(Verdict.ARCHIVE, reason, better_photo_id=better.id)
             continue
         kept.update({key: video for key in (video.sha256, video.cluster_id) if key})

@@ -16,12 +16,15 @@ from app.ui.setup_view import SetupView
 from app.ui.scan_view import ScanView
 from app.ui.review_view import ReviewView
 from app.ui.final_check_view import FinalCheckView
+from app.ui.copy_dialog import CopyDialog
 from app.ui.dialogs import (
-    SettingsDialog, ApplyConfirmDialog, UndoResultDialog, _format_bytes,
+    SettingsDialog, ApplyConfirmDialog, FreeSpaceDialog, UndoResultDialog, _format_bytes,
     run_with_progress,
 )
 from app.ui.people_dialog import PeopleDialog
+from app.core.arrange import Arrange, subfolders
 from app.core.auto_shortlist import Amount
+from app.core.copy_out import CopyResult, copy_groups
 from app.core.faces import can_match_faces
 from app.core.family import FolderPeople
 from app.core.known_people import KnownPeople
@@ -33,12 +36,14 @@ from app.core.thumbnails import (
 )
 from app.core.file_ops import FileOperator, find_last_copy_deletions
 from app.workers.scan_worker import ScanWorker
+from app.workers.task_worker import TaskStopped
 from app.workers.thumb_worker import ThumbWorker
 from app.workers.preview_worker import PreviewWorker
 from app.util.paths import (
-    KEEP_FOLDER, get_db_path, get_thumb_dir, get_preview_dir, get_log_dir, extended_path,
+    KEEP_FOLDER, SET_ASIDE_FOLDER, get_db_path, get_thumb_dir, get_preview_dir, get_log_dir, extended_path,
 )
 from app.util.logging_util import setup_logging
+from app.util.recycle_bin import recycle_bin_room
 
 log = logging.getLogger("photobrain.main_window")
 
@@ -86,6 +91,14 @@ def _friendly_error(exc: Exception) -> str:
                 "was deleted. The technical details were saved to the log.")
     text = str(exc).strip()
     return text or "An unexpected error occurred. See the log for details."
+
+
+def _arrange_named(value: str) -> Arrange:
+    """The arrangement saved in the settings, or all together."""
+    try:
+        return Arrange(value)
+    except ValueError:
+        return Arrange.TOGETHER
 
 
 def _verdict_bytes(photos) -> tuple[int, int, int]:
@@ -190,6 +203,8 @@ class MainWindow(QMainWindow):
         self.final_check_view.home_requested.connect(self._go_home)
         self.final_check_view.details_requested.connect(self._open_detailed_review)
         self.final_check_view.open_kept_requested.connect(self._open_kept_folder)
+        self.final_check_view.copy_requested.connect(self._copy_photos)
+        self.final_check_view.free_space_requested.connect(self._free_space)
         self.final_check_view.review_state_changed.connect(self._schedule_review_save)
         self.final_check_view.amount_changed.connect(self._settings.save_amount)
         self.final_check_view.family_requested.connect(self._choose_family)
@@ -527,6 +542,76 @@ class MainWindow(QMainWindow):
     def _open_kept_folder(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.join(self.source_folder, KEEP_FOLDER)))
 
+    # ── Copying to another folder ────────────────────────
+
+    @Slot()
+    def _copy_photos(self):
+        view = self.final_check_view
+        photos = view.get_all_photos()
+        dialog = CopyDialog(photos, view.suggestions(), view.only_family(), self.source_folder,
+                            _arrange_named(self._settings.copy_arrange("")), self._settings.copy_target(), self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        groups, arrange, target = dialog.groups(), dialog.arrange(), dialog.target()
+        self._settings.save_copying(arrange.value, target)
+        try:
+            result = run_with_progress(self, "Copying your photos…", lambda report: copy_groups(
+                groups, subfolders(photos, arrange, self.source_folder), target, photos, report), can_stop=True)
+        except TaskStopped:
+            QMessageBox.information(self, "Copying Stopped",
+                                    "The photos copied so far are in the folder. Copy again to go on: "
+                                    "those that are there already are not copied twice.")
+            return
+        except Exception as e:
+            log.exception("Copying failed")
+            QMessageBox.critical(self, "Couldn't Copy", _friendly_error(e))
+            return
+        self._show_copied(result, target)
+
+    def _show_copied(self, result: CopyResult, target: str):
+        text = f"{result.copied:,} photos were copied to\n{target}"
+        if result.there_already:
+            text += f"\n\n{result.there_already:,} were there already."
+        if result.failed:
+            text += f"\n\n{result.failed:,} could not be copied. They may be open in another program or no longer there."
+        box = QMessageBox(QMessageBox.Warning if result.failed else QMessageBox.Information, "Photos Copied", text,
+                          QMessageBox.Close, self)
+        show = box.addButton("Open the folder", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is show:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(target))
+
+    # ── Freeing space ────────────────────────────────────
+
+    @Slot()
+    def _free_space(self):
+        """Move the set-aside photos to the Recycle Bin, once the user has said so."""
+        operator = FileOperator(self.source_folder, self.store, self.session_id)
+        entries = operator.set_aside_entries()
+        if not entries:
+            QMessageBox.information(self, "Nothing to Free", "The set-aside photos are no longer in their folder.")
+            return
+        size = sum(os.path.getsize(extended_path(e.destination_path)) for e in entries)
+        folder = os.path.join(self.source_folder, SET_ASIDE_FOLDER)
+        if not os.path.isdir(folder):
+            folder = os.path.dirname(entries[0].destination_path)
+        dialog = FreeSpaceDialog(sum(bool(e.photo_id) for e in entries), size,
+                                 lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(folder)),
+                                 recycle_bin_room(self.source_folder), self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            moved, failed = run_with_progress(self, "Moving photos to the Recycle Bin…", operator.recycle_set_aside)
+        except Exception as e:
+            log.exception("Freeing space failed")
+            QMessageBox.critical(self, "Couldn't Free the Space", _friendly_error(e))
+            return
+        self._reload_decisions()
+        text = f"{moved:,} photos are in the Recycle Bin. Empty it to get the space back."
+        if failed:
+            text += f"\n\n{failed:,} stayed where they are. They may be open in another program."
+        QMessageBox.information(self, "Space Freed", text)
+
     # ── Detailed review ──────────────────────────────────
 
     def _load_review(self, preserve_place: bool = False):
@@ -680,15 +765,18 @@ class MainWindow(QMainWindow):
             keep_bytes=kb, archive_bytes=ab, delete_bytes=db,
             not_photos=sum(p.verdict == Verdict.ARCHIVE and p.clutter > 0 for p in photos),
             noun="file" if any(p.is_video for p in photos) else "photo",
+            arrange=_arrange_named(self._settings.sort_arrange("")), source_folder=self.source_folder,
         )
         if dialog.exec() != QDialog.Accepted:
             return
+        self._settings.save_sort_arrange(dialog.arrange().value)
+        places = subfolders(all_session_photos, dialog.arrange(), self.source_folder)
 
         # Execute apply for unapplied clusters
         try:
             operator = FileOperator(self.source_folder, self.store, self.session_id)
             processed, errors = run_with_progress(
-                self, "Sorting your photos…", lambda report: operator.apply_verdicts(photos, report))
+                self, "Sorting your photos…", lambda report: operator.apply_verdicts(photos, report, places))
 
             # Only clusters that actually completed file operations should be
             # hidden from future applies. REVIEW-only and failed clusters stay.
@@ -819,14 +907,17 @@ class MainWindow(QMainWindow):
             keep_bytes=kb, archive_bytes=ab, delete_bytes=db,
             not_photos=sum(p.verdict == Verdict.ARCHIVE and p.clutter > 0 for p in photos),
             noun="file" if any(p.is_video for p in photos) else "photo",
+            arrange=_arrange_named(self._settings.sort_arrange("")), source_folder=self.source_folder,
         )
         if dialog.exec() != QDialog.Accepted:
             return
+        self._settings.save_sort_arrange(dialog.arrange().value)
+        places = subfolders(self.store.get_photos_by_session(self.session_id), dialog.arrange(), self.source_folder)
 
         # Execute apply for this cluster only
         try:
             operator = FileOperator(self.source_folder, self.store, self.session_id)
-            processed, errors = operator.apply_verdicts(photos)
+            processed, errors = operator.apply_verdicts(photos, places=places)
 
             cluster_applied = cluster_id in operator.applied_cluster_ids
             if cluster_applied:
@@ -860,7 +951,7 @@ class MainWindow(QMainWindow):
 
         reply = QMessageBox.question(
             self, "Put Photos Back?",
-            f"This moves {len(apply_log):,} photos back to where they were.\n\nContinue?",
+            f"This moves {sum(bool(e.photo_id) for e in apply_log):,} photos back to where they were.\n\nContinue?",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply != QMessageBox.Yes:

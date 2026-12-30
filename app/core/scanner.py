@@ -7,6 +7,7 @@ from typing import Callable, Optional
 
 from app.core.models import Photo, Cluster, Event, Verdict, DupType, FaceDistance
 from app.core.clutter import clutter_certainty
+from app.core.companions import without_live_clips
 from app.core.hashing import compute_sha256, compute_phash, decode_once
 from app.core.scoring import (
     score_photo, suggest_verdicts, rescore_with_faces, effective_keep_count,
@@ -36,7 +37,7 @@ def face_worker_count() -> int:
 
 
 def collect_files(root_folder: str, with_videos: bool = False) -> list[str]:
-    """Recursively collect supported files, skipping output dirs."""
+    """Recursively collect supported files, skipping output dirs and what only belongs to a photo."""
     wanted = SUPPORTED_EXTENSIONS | VIDEO_EXTENSIONS if with_videos else SUPPORTED_EXTENSIONS
     files = []
     for dirpath, dirnames, filenames in os.walk(root_folder):
@@ -47,6 +48,8 @@ def collect_files(root_folder: str, with_videos: bool = False) -> list[str]:
             if ext in wanted:
                 files.append(os.path.normpath(os.path.join(dirpath, fname)))
     files.sort()  # deterministic ordering
+    if with_videos:
+        files = without_live_clips(files)
     log.info("Collected %d files from %s", len(files), root_folder)
     return files
 

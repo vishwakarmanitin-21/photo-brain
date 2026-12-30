@@ -44,6 +44,9 @@ class AppSettings:
     K_AMOUNT = "final_check/amount"
     K_ONLY_FAMILY = "final_check/only_family"
     K_VIDEOS = "scan/videos"
+    K_SORT_ARRANGE = "sorting/arrange"
+    K_COPY_ARRANGE = "copying/arrange"
+    K_COPY_TARGET = "copying/target"
 
     def __init__(self, settings: QSettings | None = None):
         self._s = settings or QSettings()
@@ -101,6 +104,25 @@ class AppSettings:
 
     def save_only_family(self, value: bool) -> None:
         self._s.setValue(self.K_ONLY_FAMILY, bool(value))
+
+    # ── Sorting and copying ──
+    def sort_arrange(self, default: str) -> str:
+        """How sorted photos are put into folders: a value of app.core.arrange.Arrange."""
+        return str(self._s.value(self.K_SORT_ARRANGE) or default)
+
+    def save_sort_arrange(self, value: str) -> None:
+        self._s.setValue(self.K_SORT_ARRANGE, value)
+
+    def copy_arrange(self, default: str) -> str:
+        return str(self._s.value(self.K_COPY_ARRANGE) or default)
+
+    def copy_target(self) -> str:
+        """Where photos were copied to last."""
+        return str(self._s.value(self.K_COPY_TARGET) or "")
+
+    def save_copying(self, arrange: str, target: str) -> None:
+        self._s.setValue(self.K_COPY_ARRANGE, arrange)
+        self._s.setValue(self.K_COPY_TARGET, target)
 
     # ── Review preferences ──
     def zoom(self, default: int) -> int:

@@ -45,6 +45,15 @@ def _length(capture: cv2.VideoCapture) -> float:
     return count / fps if fps > 0 and count > 0 else 0.0
 
 
+def length_of(filepath: str) -> float:
+    """How long a video is, in seconds; 0 if it can't be read."""
+    capture = _open(filepath)
+    try:
+        return _length(capture)
+    finally:
+        capture.release()
+
+
 def _frame_at(capture: cv2.VideoCapture, seconds: float) -> Optional[np.ndarray]:
     for back in (0.0, 0.0, 0.5):    # in camcorder files the first jump fails, the next one works
         capture.set(cv2.CAP_PROP_POS_MSEC, 1000.0 * max(0.0, seconds - back))

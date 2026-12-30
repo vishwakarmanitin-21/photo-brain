@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from app.core.arrange import Arrange
 from app.ui import theme
+from app.util.recycle_bin import recycle_bin_room
 from app.workers.task_worker import TaskWorker
 
 
@@ -37,11 +39,11 @@ class _Progress(QProgressDialog):
         event.ignore()
 
 
-def run_with_progress(parent, text: str, task):
+def run_with_progress(parent, text: str, task, can_stop: bool = False):
     """Run `task(report)` in the background behind a progress window and return its
-    result; an exception it ended with is raised here. The app stays responsive."""
+    result; an exception it ended with is raised here. The app stays responsive. With
+    `can_stop` there is a Stop button, which ends it with TaskStopped."""
     dialog = _Progress(text, "", 0, 0, parent)
-    dialog.setCancelButton(None)
     dialog.setWindowTitle("PhotoBrain")
     dialog.setWindowModality(Qt.WindowModal)
     dialog.setMinimumWidth(420)
@@ -49,6 +51,13 @@ def run_with_progress(parent, text: str, task):
     dialog.setAutoClose(False)
     dialog.setAutoReset(False)
     worker = TaskWorker(task)
+    if can_stop:
+        stop = QPushButton("Stop")
+        stop.clicked.connect(lambda: (worker.stop(), stop.setEnabled(False)))
+        dialog.setCancelButton(stop)
+        dialog.canceled.disconnect()        # stays open until the work has really ended
+    else:
+        dialog.setCancelButton(None)
 
     def show_progress(done: int, total: int):
         dialog.setMaximum(total)
@@ -63,6 +72,69 @@ def run_with_progress(parent, text: str, task):
     if worker.error is not None:
         raise worker.error
     return worker.result
+
+
+_SORT_ARRANGE_TEXT = {
+    Arrange.TOGETHER: "All together in each folder",
+    Arrange.EVENTS: "With a folder for each event, named by its date",
+    Arrange.ORIGINAL: "In the same folders as now",
+}
+
+
+class FreeSpaceDialog(QDialog):
+    """Asks before the set-aside photos go to the Recycle Bin (FEAT-21)."""
+
+    def __init__(self, count: int, size: int, look, room: int | None, parent=None):
+        """`look`: opens the folder with them. `room`: what the Recycle Bin holds."""
+        super().__init__(parent)
+        self.setWindowTitle("Free Up Space")
+        self.setMinimumWidth(480)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(8)
+
+        def line(text: str, size_pt: int = theme.BODY_PT, bold: bool = False, soft: bool = False):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            theme.style_text(label, size_pt, bold, soft)
+            layout.addWidget(label)
+
+        self.possible = room != 0
+        photos = f"{count:,} set-aside photo{'' if count == 1 else 's'}"
+        if self.possible:
+            line(f"Move {photos} to the Recycle Bin?", theme.TITLE_PT - 4, bold=True)
+            line(f"This frees {_format_bytes(size)} once you empty the Recycle Bin. The photos you keep, and "
+                 "everything in 06_NOT_PHOTOS, stay where they are.")
+            line("PhotoBrain can't put them back afterwards. You can, from the Recycle Bin, until it is emptied. "
+                 "If you are not sure, look at them first, or leave them for some weeks.", soft=True)
+            if room is not None and size > room:
+                line(f"They don't all fit: the Recycle Bin of this drive holds {_format_bytes(room)}. "
+                     "Windows would delete the rest for good.", bold=True)
+        else:
+            line("This drive has no Recycle Bin", theme.TITLE_PT - 4, bold=True)
+            line(f"Windows would delete the {photos} for good, so PhotoBrain doesn't. To free the "
+                 f"{_format_bytes(size)}, delete the folders 04_DUPLICATES and 05_SET_ASIDE yourself.")
+        layout.addSpacing(10)
+
+        row = QHBoxLayout()
+        look_btn = QPushButton("Look at them first")
+        look_btn.clicked.connect(lambda: look())
+        cancel = QPushButton("Cancel" if self.possible else "Close")
+        cancel.clicked.connect(self.reject)
+        for button in (look_btn, cancel):
+            theme.style_secondary(button)
+        row.addWidget(look_btn)
+        row.addStretch(1)
+        self.move_btn = QPushButton("Move to the Recycle Bin")
+        theme.style_primary(self.move_btn)
+        self.move_btn.setAutoDefault(False)
+        self.move_btn.setVisible(self.possible)
+        self.move_btn.clicked.connect(self.accept)
+        row.addWidget(self.move_btn)
+        row.addWidget(cancel)
+        layout.addLayout(row)
+        cancel.setDefault(True)     # a stray Enter must not do it
+        cancel.setFocus()
 
 
 class SettingsDialog(QDialog):
@@ -252,7 +324,7 @@ class ApplyConfirmDialog(QDialog):
         self, keep: int, archive: int, delete: int, review: int, parent=None,
         last_copy_delete_count: int = 0,
         keep_bytes: int = 0, archive_bytes: int = 0, delete_bytes: int = 0,
-        not_photos: int = 0, noun: str = "photo",
+        not_photos: int = 0, noun: str = "photo", arrange: Arrange = Arrange.TOGETHER, source_folder: str = "",
     ):
         super().__init__(parent)
         self.setWindowTitle("Sort Photos")
@@ -285,6 +357,15 @@ class ApplyConfirmDialog(QDialog):
             line(f"Recycle Bin: {photos(delete, delete_bytes)}", bold=True)
         if review > 0:
             line(f"Not decided: {photos(review, 0)}, left where they are")
+        self._arrange = QComboBox()
+        for choice, text in _SORT_ARRANGE_TEXT.items():
+            self._arrange.addItem(text, choice.value)
+        self._arrange.setCurrentIndex(list(_SORT_ARRANGE_TEXT).index(arrange))
+        self._arrange.setAccessibleName("How to arrange the photos in the folders")
+        if keep or archive:
+            layout.addSpacing(4)
+            line("Arrange them:")
+            layout.addWidget(self._arrange)
         layout.addSpacing(6)
 
         if last_copy_delete_count > 0:
@@ -304,6 +385,8 @@ class ApplyConfirmDialog(QDialog):
             layout.addSpacing(6)
 
         if delete > 0:
+            if source_folder and recycle_bin_room(source_folder) == 0:
+                line("This drive has no Recycle Bin: Windows deletes these photos for good.", bold=True)
             freed = f"Frees ~{_format_bytes(delete_bytes)} once you empty the Recycle Bin. " if delete_bytes else ""
             line(f"{freed}Photos in the Recycle Bin can only be brought back from Windows. "
                  "Everything else you can put back from PhotoBrain.", soft=True)
@@ -329,6 +412,10 @@ class ApplyConfirmDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+
+    def arrange(self) -> Arrange:
+        return Arrange(self._arrange.currentData())
 
 
 class ShortcutsHelpDialog(QDialog):

@@ -10,7 +10,7 @@ from typing import Iterable, Mapping, Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from app.core.auto_shortlist import Amount, Suggestion, apply_suggestions, explain, suggest
@@ -57,6 +57,8 @@ class FinalCheckView(theme.ThemedWidget):
     details_requested = Signal()        # the detailed review
     home_requested = Signal()
     open_kept_requested = Signal()
+    copy_requested = Signal()           # copy photos to another folder
+    free_space_requested = Signal()     # set-aside photos to the Recycle Bin
     review_state_changed = Signal()     # something to save
     amount_changed = Signal(str)
     family_requested = Signal()         # let the user point out their family
@@ -207,10 +209,16 @@ class FinalCheckView(theme.ThemedWidget):
         self._undo_btn = self.button("Undo", theme.style_secondary, "Undo your last change (Ctrl+Z)")
         self._undo_btn.clicked.connect(self.undo_last_change)
         self._selection_label = self.label(theme.SMALL_PT, soft=True)
+        self._selection_label.setWordWrap(True)
+        self._selection_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)    # gives way in a narrow window
         for widget in (self._open_btn, self._compare_btn, self._swap_btn, self._undo_btn):
             bottom.addWidget(widget)
         bottom.addSpacing(6)
         bottom.addWidget(self._selection_label, 1)
+        self._copy_btn = self.button("Copy to a folder…", theme.style_secondary,
+                                      "Copies the photos you keep, or your family's, to another folder. These stay where they are.")
+        self._copy_btn.clicked.connect(self.copy_requested.emit)
+        bottom.addWidget(self._copy_btn)
         self._sort_btn = self.button("Sort my photos", theme.style_primary,
                                       "Moves the photos into folders. You can put them back afterwards.")
         self._sort_btn.clicked.connect(self.apply_requested.emit)
@@ -239,11 +247,16 @@ class FinalCheckView(theme.ThemedWidget):
         row.addStretch(1)
         self._open_kept_btn = self.button("Open the kept photos", theme.style_primary)
         self._open_kept_btn.clicked.connect(self.open_kept_requested.emit)
+        copy = self.button("Copy to a folder…", theme.style_secondary, "Copy the photos you keep to another folder, too")
+        copy.clicked.connect(self.copy_requested.emit)
+        self._free_btn = self.button("Free up space…", theme.style_secondary,
+                                      "Move the set-aside photos to the Recycle Bin. You are asked first.")
+        self._free_btn.clicked.connect(self.free_space_requested.emit)
         back = self.button("Put photos back", theme.style_secondary, "Move every photo back to where it was")
         back.clicked.connect(self.undo_requested.emit)
         home = self.button("Sort another folder", theme.style_secondary)
         home.clicked.connect(self.home_requested.emit)
-        for button in (self._open_kept_btn, back, home):
+        for button in (self._open_kept_btn, copy, self._free_btn, back, home):
             row.addWidget(button)
         row.addStretch(1)
         layout.addLayout(row)
@@ -363,7 +376,13 @@ class FinalCheckView(theme.ThemedWidget):
         aside = sum(p.verdict == Verdict.ARCHIVE for p in done)
         left = sum(p.verdict == Verdict.REVIEW for p in self._photos)
         noun = "file" if self._has_videos() else "photo"
-        text = f"{_count(kept, noun)} kept. {_count(aside, noun)} set aside in their own folder."
+        can_go = sum(p.file_size or 0 for p in done if p.verdict == Verdict.ARCHIVE and not p.clutter)
+        text = f"{_count(kept, noun)} kept."
+        if aside:
+            text += f" {_count(aside, noun)} set aside in their own folder."
+        if can_go:
+            text += f"\nThe set-aside {noun}s take up {_format_bytes(can_go)}. Free that space when you are sure you don't need them."
+        self._free_btn.setVisible(can_go > 0)
         if left:
             text += f"\n{_count(left, noun)} could not be decided and stayed where they were."
         self._done_text.setText(text)
