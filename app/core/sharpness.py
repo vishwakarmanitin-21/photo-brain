@@ -24,6 +24,15 @@ _MIN_CONTRAST_STD = 1.0
 # contrast level a darker exposure of the SAME frame would read as blurrier.
 _REF_CONTRAST_STD = 64.0
 
+# A photo that shows nothing (a finger over the lens, a pocket) has only grain and a slow
+# change of light, and scaled to one contrast its grain reads as detail. Shrunk to
+# _TINY_SIZE the grain is gone, and no area differs from the next by more than this. Of 5,832
+# photos this names 62, all of them blank; a small moon in an empty
+# sky measures 15 (RANK-17).
+_BLANK_STEP = 8.0
+_TINY_SIZE = 64
+_DATE_STRIP = 0.08      # some cameras print the date along one edge
+
 _FRAME_SIZE = 1600      # long side the whole photo is judged at ...
 _MAX_ENLARGE = 2.0      # ... unless that means blowing a tiny picture up into mush
 _GRID = 8               # it is judged in _GRID x _GRID areas ...
@@ -55,10 +64,28 @@ def _spread(gray) -> float:
     return float(cv2.meanStdDev(gray)[1][0, 0])
 
 
+def shows_nothing(gray) -> bool:
+    """Whether a photo is blank but for grain, a slow change of light and a printed date."""
+    h, w = gray.shape[:2]
+    scale = _TINY_SIZE / max(h, w)
+    if scale >= 1:
+        return False        # an icon: too small to tell
+    tiny = cv2.resize(gray, (max(_GRID, round(w * scale)), max(_GRID, round(h * scale))),
+                      interpolation=cv2.INTER_AREA).astype(np.int16)
+    # The date may be along any edge, because the photo may not be upright here.
+    y, x = (max(1, round(side * _DATE_STRIP)) for side in tiny.shape)
+    return min(_largest_step(part) for part in (tiny[:-y], tiny[y:], tiny[:, :-x], tiny[:, x:])) <= _BLANK_STEP
+
+
+def _largest_step(tiny: np.ndarray) -> int:
+    return max(int(np.abs(np.diff(tiny, axis=axis)).max()) for axis in (0, 1))
+
+
 def frame_sharpness(gray) -> float:
-    """Sharpness of a photo's sharpest areas, so a soft background costs nothing."""
+    """Sharpness of a photo's sharpest areas, so a soft background costs nothing. 0.0 if it
+    shows nothing that could be in focus."""
     std = _spread(gray)
-    if std < _MIN_CONTRAST_STD:
+    if std < _MIN_CONTRAST_STD or shows_nothing(gray):
         return 0.0
     h, w = gray.shape[:2]
     scale = min(_FRAME_SIZE / max(h, w), _MAX_ENLARGE)

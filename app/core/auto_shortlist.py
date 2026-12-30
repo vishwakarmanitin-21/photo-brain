@@ -18,7 +18,7 @@ from app.core.clutter import is_screenshot, name_clutter
 from app.core.family import FamilyMatch, judge_family_photo, judge_people
 from app.core.hashing import hamming_distance
 from app.core.models import Face, Photo, Verdict
-from app.core.scoring import best_first, is_low_quality
+from app.core.scoring import best_first, is_blank, is_low_quality
 from app.core.video import ACCIDENT_SECONDS
 
 
@@ -76,6 +76,7 @@ _CROWD = 8
 _CROWD_SEEN = 0.75
 
 _FACES_BLURRED = "Faces blurred"
+BLANK = "Shows nothing"
 EXACT_COPY = "Exact copy"
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
@@ -96,6 +97,8 @@ class Suggestion:
 def find_fault(photo: Photo) -> Optional[str]:
     """What is plainly wrong with a photo, in the user's words, or None."""
     if is_low_quality(photo):
+        if is_blank(photo):
+            return BLANK
         if photo.brightness < 64:
             return "Too dark"
         if photo.brightness > 220:
@@ -380,6 +383,10 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
                 result[photo.id] = Suggestion(Verdict.ARCHIVE, NOT_FAMILY)
                 continue
         fault = find_family_fault(photo, match) if match else find_fault(photo)
+        if fault == BLANK:
+            # Nothing to choose or to check, and it stands for no moment.
+            result[photo.id] = Suggestion(Verdict.ARCHIVE, BLANK)
+            continue
         if fault:
             faulty.append((photo, fault))   # only once the good shots are placed
             continue

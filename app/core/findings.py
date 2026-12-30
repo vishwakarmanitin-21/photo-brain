@@ -15,7 +15,7 @@ from app.core.models import Cluster, Face, Photo, Verdict
 
 # Raise this whenever a scan would find something else in the same photo, for example after
 # a change to the focus measure or the face finder. tests/test_findings_feat19.py notices.
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 
 LOOK = "look"
 FACES = "faces"

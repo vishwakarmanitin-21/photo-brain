@@ -250,6 +250,11 @@ def is_low_quality(photo: Photo) -> bool:
     return scoreable and photo.quality_score < bar
 
 
+def is_blank(photo: Photo) -> bool:
+    """True if there is nothing in the photo that could be in focus (sharpness.shows_nothing)."""
+    return not photo.is_video and photo.sharpness <= 0.0 < photo.brightness
+
+
 def is_low_quality_singleton(photo: Photo) -> bool:
     """Back-compat name for a standalone low-quality photo."""
     return is_low_quality(photo)
