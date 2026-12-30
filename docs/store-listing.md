@@ -39,7 +39,7 @@ PhotoBrain judges focus, light, open eyes and smiles. It does not judge beauty o
 
 - Picks the best of similar shots and says why
 - Finds exact copies, also of videos
-- Notices closed eyes, blur, and photos that are too dark or too bright
+- Notices closed eyes, blur, blank shots, and photos that are too dark or too bright
 - Lists screenshots, documents and forwarded graphics on their own
 - My family: keeps just the photos of the people you name
 - Compare shots side by side, with zoom that follows in every photo
@@ -55,16 +55,17 @@ photo cleaner, duplicate photos, similar photos, sort photos, best photos, photo
 
 ## Pictures
 
-In `docs/store/`, 2880 x 1620.
+In `docs/store/`, 2880 x 1620 (the start screen 1600 x 900).
 
 | File | Caption |
 |---|---|
 | `1_similar_shots.png` | Similar shots side by side. Green is kept, one click changes it. |
 | `2_compare.png` | Compare large: zoom into the same spot in every shot. |
 | `3_kept.png` | Everything it would keep, before anything moves. |
+| `4_start.png` | Choose a folder and start. |
 
 Real screens of the program with holiday photos in which nobody can be recognised.
-A picture of the start screen comes with version 1.0.0, because it shows the version number.
+The start screen shows the version number: take it again with every version.
 
 ## Submission options: why runFullTrust
 
