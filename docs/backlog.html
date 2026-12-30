@@ -68,10 +68,11 @@
     <li><b>The aim:</b> PhotoBrain does most of the sorting of a big folder, and you only do a final check. The order below follows that.</li>
     <li><b>It shortlists photos and videos by itself.</b> Screenshots, papers and graphics are listed apart. Nothing moves before your check.</li>
     <li><b>It knows your family by name.</b> It can keep only their photos, or show everything of one person. This works on a PC that has the face-matching file.</li>
-    <li><b>Its picks are measured against yours now (30 December 2026).</b> It kept one of your best shots in 29 of 34 groups; by luck it would be about 19. Most of those groups began as Claude's suggestions, so a real folder is the next test.</li>
+    <li><b>Its picks are measured against yours now (30 December 2026).</b> It kept one of your best shots in 29 of 34 groups; by luck it would be about 19.</li>
+    <li><b>Tried on a real folder (30 December 2026).</b> In your November folder you changed 6 of 58 groups of similar shots and nothing else, then sorted all 315 files. None was lost.</li>
     <li><b>The final check has caught up with the best apps (30 December 2026):</b> similar shots stand side by side, one click changes a pick, every face is shown large, a double-click opens a photo in full size, the whole screen can be zoomed, and you can copy instead of move. Version 0.11.0 has all of it.</li>
     <li><b>It handles 10,000 photos.</b> The first scan took 17 minutes on Nitin's PC, a second one 8 seconds.</li>
-    <li><b>What is left needs Nitin:</b> trying My family on a real folder, and then the public release.</li>
+    <li><b>What is left needs Nitin:</b> a yes to removing the old detailed review, and then the public release.</li>
   </ul>
 
   <h2>Needs Nitin</h2>
@@ -178,8 +179,8 @@ const ITEMS = [
     plainSummary: "Before PhotoBrain decided by itself, you went through every group by hand on this screen. The final check does that job now.",
     benefit: "One screen to learn, and nothing left that asks you to do the app's work.",
     ifIgnored: "It sits quietly under More. It costs upkeep, and it is a second place where decisions can be made.",
-    nitin: "**Say yes to removing the old detailed review**, once you have used the new final check on a folder. Claude recommends it.",
-    left: "Waits for Nitin's try-out of the new final check (UX-32).",
+    nitin: "**Say yes to removing the old detailed review.** You have sorted a folder without it. Claude recommends it.",
+    left: "Waits for Nitin's yes. He used the final check on a real folder on 2026-12-30.",
     summary: "From the review of the whole app that Nitin asked for on 2026-12-30 ('do we need to keep it?'). Since UX-32 the link is under More. Only there: searching by file name, filters by faces, quality and event, the CSV export, and marking a photo straight for the Recycle Bin. Everything else is in the final check. PROPOSED: remove app/ui/review_view.py (1,843 lines) with its tests; keep a small search by file name in the final check if he misses it. The rest of that review: choosing a folder, the scan, the question before sorting and the last page are short already; choosing the same folder again at every start was the one step worth cutting (done in UX-32).",
     files: ["app/ui/review_view.py", "app/ui/main_window.py", "app/ui/final_check_view.py"],
     createdAt: "2026-12-30",
@@ -1427,15 +1428,15 @@ const ITEMS = [
   },
   {
     id: "FEAT-08",
-    next: 1,
+    shippedAt: "2026-12-30",
+    shippedBy: "b782b06",
+    shipNote: "2026-12-30, Nitin's own check of his November folder (301 photos, 14 videos; My family, Balanced), then sorted: 120 kept, 195 set aside, all 315 files checked afterwards, none missing or changed. PhotoBrain had suggested 117. He changed 6 of 58 groups of similar shots: 3 times another shot instead, 3 times one more shot kept. He changed nothing among the single photos kept, those set aside, or the one that is no photo. Only 2 of the 6 groups carried the mark Please check. Of the 3 swaps two are nearly identical shots; in the third, a group photo, his choice shows one person's eyes more open (0.87 against 0.47). Careful: not changing a photo is not proof that he looked at it, and he did not comment on whether faces were recognised right.",
     title: "Keep only the photos my family is in: teach the app a few known faces, then sort everything else out",
     measuredParents: "2026-12-29: Nitin confirmed his six people from pictures. Two of them, learned only from a 2016 folder, were each recognised in 35 of 180 photos from January 2019. After learning all six from nine folders, the one missed in March 2020 is recognised there in 52 photos. Known mistake: another boy in one 2019 photo was taken for the son, and is now marked as not family. Smaller groups were checked by eye, by Claude.",
     measuredAcrossYears: "2026-12-29, seven events from January 2019 to 2026, 1,221 photos (samples of about 180 each, the last one whole). Four people learned in June 2024 were recognised wherever they were seen often, back to 2019, except one who was four years younger in one event: 23 of those photos went to the 'may be' list. Of 1,236 recognised faces the 42 least certain were checked by eye: none clearly wrong, a few too blurred to tell. Checked by Claude, not by Nitin. New since then (9bda6ea): somebody who looks like family and is never in a photo with them is shown for a check. Not measured: a baby growing up, whole folders of thousands, the larger AuraFace model.",
     measuredRemembering: "2026-12-29: two more people were learned from one wedding (29 and 20 clear faces) and saved. In a fresh scan the app named both without being told. In 1,200 photos from other events, mostly 2019 to 2026, it recognised them 21 times, back to January 2019 and also in sunglasses and a woollen hat; all 21 were looked at and are right. Not measured: how many of their photos it missed there. Checked by Claude.",
-    nitin: "**Try \"My family\" on a folder of yours** and say which photos it got wrong. Your eight people are already set up on this PC.",
-    left: "Works, and recognises people across years. Waiting for your try-out on a real folder.",
     name: "Keep only photos with my family in them",
-    status: "in-progress",
+    status: "shipped",
     priority: "P1",
     severity: "High",
     category: "feature",
