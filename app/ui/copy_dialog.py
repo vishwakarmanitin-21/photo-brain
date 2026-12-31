@@ -120,7 +120,8 @@ class CopyDialog(QDialog):
 
     # ── keeping it up to date ──
     def _browse(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Copy the photos into this folder", self._target.text())
+        folder = QFileDialog.getExistingDirectory(
+            self, "Copy the photos into this folder", self._target.text().strip() or self._source)
         if folder:
             self._target.setText(os.path.normpath(folder))
 

@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,6 +11,35 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.ui.setup_view import SetupView
+
+
+class FolderWindowTests(unittest.TestCase):
+    """UX-37: the folder window never opens in the working folder, System32 for a Store app."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _opens_in(self, chosen=""):
+        view = SetupView()
+        self.addCleanup(view.deleteLater)
+        view._folder_path = chosen
+        with patch("app.ui.setup_view.QFileDialog.getExistingDirectory", return_value="") as window:
+            view._on_browse()
+        return window.call_args.args[2]
+
+    def test_it_opens_in_the_pictures_the_first_time(self):
+        with tempfile.TemporaryDirectory() as pictures, \
+                patch("app.ui.setup_view.pictures_folder", return_value=pictures):
+            self.assertEqual(pictures, self._opens_in())
+
+    def test_it_opens_in_the_folder_in_the_box(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(folder, self._opens_in(folder))
+
+    def test_without_either_it_opens_in_the_home_folder(self):
+        with patch("app.ui.setup_view.pictures_folder", return_value="Z:/not/there"):
+            self.assertEqual(os.path.expanduser("~"), self._opens_in("Z:/gone"))
 
 
 class PastedFolderTests(unittest.TestCase):

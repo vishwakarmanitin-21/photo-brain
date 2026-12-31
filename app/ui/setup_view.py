@@ -3,7 +3,7 @@ import os
 import shutil
 
 from PySide6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
-from PySide6.QtCore import Signal, Qt, QThread, QTimer
+from PySide6.QtCore import QStandardPaths, Signal, Qt, QThread, QTimer
 
 from app.ui import theme
 from app.ui.dialogs import ask
@@ -13,6 +13,10 @@ from app.util.paths import has_existing_session, SKIP_DIRS, SUPPORTED_EXTENSIONS
 
 _COLUMN_WIDTH = 600
 _TYPING_PAUSE_MS = 500
+
+
+def pictures_folder() -> str:
+    return QStandardPaths.writableLocation(QStandardPaths.PicturesLocation)
 
 
 class _FolderCountWorker(QThread):
@@ -184,12 +188,20 @@ class SetupView(theme.ThemedWidget):
 
     def _on_browse(self):
         folder = QFileDialog.getExistingDirectory(
-            self, "Select Photo Folder", "",
+            self, "Select Photo Folder", self._browse_from(),
             QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks,
         )
         if not folder:
             return
         self._set_folder(folder)
+
+    def _browse_from(self) -> str:
+        """Where the folder window opens: the folder in the box, or else the pictures. Left
+        to Windows it is the working folder, which is System32 for a Store app (UX-37)."""
+        for folder in (self._folder_path, pictures_folder()):
+            if folder and os.path.isdir(folder):
+                return folder
+        return os.path.expanduser("~")
 
     def _on_path_typed(self):
         """Accept a folder the user typed or pasted into the path box."""
