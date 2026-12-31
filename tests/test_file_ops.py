@@ -161,8 +161,66 @@ class FileOperatorJournalTests(unittest.TestCase):
         photo = self._photo()
         photo.verdict = Verdict.ARCHIVE
         self.assertEqual("05_SET_ASIDE", self.operator._get_dest_folder(photo))
-        photo.dup_type = DupType.EXACT
-        self.assertEqual("04_DUPLICATES", self.operator._get_dest_folder(photo))
+        photo.verdict = Verdict.KEEP
+        self.assertEqual("03_KEEP", self.operator._get_dest_folder(photo))
+
+    # ── SAFE-14: emptying 04_DUPLICATES never loses a photo ──
+    def _copies(self, verdicts, content="same"):
+        photos = []
+        for number, verdict in enumerate(verdicts):
+            photo = self._photo(f"copy{number}.jpg")
+            photo.verdict, photo.sha256, photo.dup_type = verdict, content, DupType.EXACT
+            photo.quality_score = 0.5
+            photos.append(photo)
+        self.store.insert_photos_batch(self.session_id, photos)
+        return photos
+
+    def _folder_of(self, photo):
+        entry = next(e for e in self.store.get_apply_log(self.session_id) if e.photo_id == photo.id)
+        return entry.destination_folder
+
+    def test_when_every_copy_is_set_aside_one_stays_out_of_the_copies_folder(self):
+        photos = self._copies([Verdict.ARCHIVE] * 3)
+        self.operator.apply_verdicts(photos)
+        self.assertEqual(["05_SET_ASIDE", "04_DUPLICATES", "04_DUPLICATES"], [self._folder_of(p) for p in photos])
+
+    def test_the_better_copy_is_the_one_that_stays_out(self):
+        photos = self._copies([Verdict.ARCHIVE] * 2)
+        photos[1].quality_score = 0.9
+        self.operator.apply_verdicts(photos)
+        self.assertEqual(["04_DUPLICATES", "05_SET_ASIDE"], [self._folder_of(p) for p in photos])
+
+    def test_copies_of_a_kept_photo_all_go_to_the_copies_folder(self):
+        photos = self._copies([Verdict.ARCHIVE, Verdict.KEEP, Verdict.ARCHIVE])
+        self.operator.apply_verdicts(photos)
+        self.assertEqual(["04_DUPLICATES", "03_KEEP", "04_DUPLICATES"], [self._folder_of(p) for p in photos])
+
+    def test_a_copy_that_was_not_decided_stays_and_counts(self):
+        photos = self._copies([Verdict.ARCHIVE, Verdict.REVIEW])
+        self.operator.apply_verdicts(photos)
+        self.assertEqual("04_DUPLICATES", self._folder_of(photos[0]))
+        self.assertTrue(os.path.exists(photos[1].filepath))
+
+    def test_a_kept_copy_that_is_gone_from_the_disk_does_not_count(self):
+        photos = self._copies([Verdict.ARCHIVE, Verdict.KEEP])
+        os.remove(photos[1].filepath)
+        self.operator.apply_verdicts(photos)
+        self.assertEqual("05_SET_ASIDE", self._folder_of(photos[0]))
+
+    def test_the_last_copy_sorted_later_does_not_join_the_others(self):
+        photos = self._copies([Verdict.ARCHIVE, Verdict.REVIEW])
+        self.operator.apply_verdicts(photos)
+        late = next(p for p in self.store.get_photos_by_session(self.session_id) if p.id == photos[1].id)
+        late.verdict = Verdict.ARCHIVE
+        self.operator.apply_verdicts([late])
+        self.assertEqual("05_SET_ASIDE", self._folder_of(late))
+
+    def test_sorting_again_after_a_failure_leaves_moved_copies_where_they_are(self):
+        self.operator.apply_verdicts(self._copies([Verdict.ARCHIVE] * 2))
+        again = self.store.get_photos_by_session(self.session_id)
+        before = sorted(p.filepath for p in again)
+        self.assertEqual((0, 0), self.operator.apply_verdicts(again))
+        self.assertEqual(before, sorted(p.filepath for p in self.store.get_photos_by_session(self.session_id)))
 
     def test_folders_from_before_the_rename_are_still_skipped_and_tidied(self):
         for name in ("04_ARCHIVE_DUPES", "05_ARCHIVE_LOW_QUALITY", "05_SET_ASIDE"):

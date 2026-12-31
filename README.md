@@ -143,7 +143,7 @@ A photo that is the only one of its moment but has a fault is always marked *Ple
 | Decision | Destination |
 |----------|-------------|
 | KEEP | `03_KEEP/` |
-| Set aside (exact duplicate) | `04_DUPLICATES/` |
+| Set aside (spare copy: the same photo is in another folder) | `04_DUPLICATES/` |
 | Set aside (weaker shot or low quality) | `05_SET_ASIDE/` |
 | Not a photo | `06_NOT_PHOTOS/` |
 
@@ -325,7 +325,7 @@ your-photos/
     thumbs/             # Small pictures of your photos (320 px)
     logs/               # Apply operation logs (CSV + JSON)
   03_KEEP/              # Output: kept photos
-  04_DUPLICATES/        # Output: exact copies of a kept photo
+  04_DUPLICATES/        # Output: spare copies; the same photo is in another folder
   05_SET_ASIDE/         # Output: weaker shots and low-quality photos
   06_NOT_PHOTOS/        # Output: screenshots, documents and graphics
 ```

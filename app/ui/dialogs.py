@@ -294,7 +294,7 @@ class ApplyConfirmDialog(QDialog):
         if keep > 0:
             line(f"Keep: {photos(keep, keep_bytes)}, moved to the folder 03_KEEP")
         if archive > 0:
-            line(f"Set aside: {photos(archive, archive_bytes)}, moved to 05_SET_ASIDE (exact copies to 04_DUPLICATES)")
+            line(f"Set aside: {photos(archive, archive_bytes)}, moved to 05_SET_ASIDE (spare copies to 04_DUPLICATES)")
         if not_photos > 0:
             line(f"{not_photos:,} of them {'is a screenshot, document or graphic: that goes' if not_photos == 1 else 'are screenshots, documents and graphics: those go'}"
                  " to 06_NOT_PHOTOS", soft=True)

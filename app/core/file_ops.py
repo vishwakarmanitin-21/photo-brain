@@ -5,13 +5,13 @@ import json
 import logging
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Callable, Mapping, Optional
+from typing import Callable, Collection, Mapping, Optional
 
 from send2trash import send2trash
 
 from app.core.companions import Companions, renamed_like
 from app.core.copy_out import copy_photos
-from app.core.models import Photo, Verdict, DupType, ApplyLogEntry
+from app.core.models import Photo, Verdict, ApplyLogEntry
 from app.core.session_store import SessionStore
 from app.util.paths import (
     KEEP_FOLDER, DUPLICATES_FOLDER, NOT_PHOTOS_FOLDER, SET_ASIDE_FOLDER, OUTPUT_FOLDERS,
@@ -45,6 +45,7 @@ class FileOperator:
         self.session_id = session_id
         self.processed_cluster_ids: set[str] = set()
         self.failed_cluster_ids: set[str] = set()
+        self._spares: set[str] = set()      # photos with the same file in a safer place
 
     def apply_verdicts(
         self, photos: list[Photo],
@@ -54,7 +55,8 @@ class FileOperator:
         """Move/delete photos based on verdicts, each with the files that belong to it.
 
         - KEEP: moved to 03_KEEP folder
-        - ARCHIVE: moved to archive folders (safe, reversible)
+        - ARCHIVE: moved to archive folders (safe, reversible); 04_DUPLICATES gets only
+          files whose exact copy is somewhere else, so emptying it never loses a photo
         - DELETE: sent to system Recycle Bin (not reversible from app)
         - REVIEW: skipped
 
@@ -68,8 +70,9 @@ class FileOperator:
         processed = 0
         errors = 0
         now = datetime.now(timezone.utc).isoformat()
-        companions = Companions(
-            p.filepath for p in [*self.store.get_photos_by_session(self.session_id), *photos])
+        everything = {p.id: p for p in [*self.store.get_photos_by_session(self.session_id), *photos]}
+        companions = Companions(p.filepath for p in everything.values())
+        self._spares = self._spare_copies(everything.values(), {p.id for p in photos})
 
         for number, photo in enumerate(photos):
             if progress:
@@ -221,13 +224,48 @@ class FileOperator:
         """Clusters with completed work and no failed file operations."""
         return self.processed_cluster_ids - self.failed_cluster_ids
 
+    def _spare_copies(self, everything: Collection[Photo], moving: set[str]) -> set[str]:
+        """The set-aside photos that may go to 04_DUPLICATES. People empty that folder, so
+        one file of every photo has to be outside it: a kept one, one that stays where it
+        is, or else the best of those being set aside (SAFE-14)."""
+        same: dict[str, list[Photo]] = {}
+        for photo in everything:
+            if photo.sha256:
+                same.setdefault(photo.sha256, []).append(photo)
+        # What an earlier, interrupted sort put there stays there.
+        spares = {p.id for p in everything if p.id in moving and self._sorted_into(p) == DUPLICATES_FOLDER}
+        for copies in same.values():
+            leaving = [p for p in copies if p.id in moving and p.verdict == Verdict.ARCHIVE
+                       and self._sorted_into(p) is None]
+            if len(copies) < 2 or not leaving:
+                continue
+            leaving_ids = {p.id for p in leaving}
+            safe = any(
+                p.id not in leaving_ids and self._sorted_into(p) != DUPLICATES_FOLDER
+                and not (p.id in moving and p.verdict == Verdict.DELETE)
+                and os.path.isfile(extended_path(p.filepath)) for p in copies)
+            if not safe:
+                there = [p for p in leaving if os.path.isfile(extended_path(p.filepath))]
+                if there:       # the same choice as in clustering, so the reasons on screen agree
+                    leaving_ids.discard(min(there, key=lambda p: (-p.quality_score, p.filepath)).id)
+            spares |= leaving_ids
+        return spares
+
+    def _sorted_into(self, photo: Photo) -> Optional[str]:
+        """The folder of ours the photo is in already, if any."""
+        path = os.path.normcase(os.path.normpath(photo.filepath))
+        for name in OUTPUT_FOLDERS:
+            if path.startswith(os.path.normcase(os.path.normpath(os.path.join(self.source_folder, name))) + os.sep):
+                return name
+        return None
+
     def _get_dest_folder(self, photo: Photo) -> str:
         if photo.verdict == Verdict.KEEP:
             return KEEP_FOLDER
 
         if photo.clutter > 0:
             return NOT_PHOTOS_FOLDER
-        return DUPLICATES_FOLDER if photo.dup_type == DupType.EXACT else SET_ASIDE_FOLDER
+        return DUPLICATES_FOLDER if photo.id in self._spares else SET_ASIDE_FOLDER
 
     def _write_logs(self, all_entries: list[ApplyLogEntry], timestamp: str):
         entries = all_entries
