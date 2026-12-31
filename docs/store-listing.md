@@ -11,7 +11,7 @@ Every sentence must be true of the version handed in: check it again when a feat
 | Privacy policy | https://github.com/vishwakarmanitin-21/photo-brain/blob/main/PRIVACY.md |
 | Website | https://github.com/vishwakarmanitin-21/photo-brain |
 | Support | https://github.com/vishwakarmanitin-21/photo-brain/issues |
-| First audience | Private: only the people named, by Microsoft account |
+| Audience | Everybody, since version 1.0.1 (handed in on 31 December 2026). Version 1.0.0 was private; that choice is gone now |
 
 ## Short description
 
