@@ -125,6 +125,25 @@
 //   anything else (summary, progress, files ...) is shown under "Technical details"
 const ITEMS = [
   {
+    id: "RANK-20",
+    title: "My family misses people without a visible face",
+    name: "Find your family also from behind, far away or cut off",
+    status: "open",
+    priority: "P3",
+    severity: "Medium",
+    category: "ranking",
+    kind: "improvement",
+    effort: "M (2 to 3 days), with an uncertain result",
+    plainSummary: "With My family, a photo counts only if a family face is found. Two children watching the sunrise from behind is set aside like a photo of a wall.",
+    left: "Ask about photos with people but no family face that were taken within minutes of sure family photos, without making the list to check much longer.",
+    benefit: "Beautiful photos without a face are not lost among hundreds of others.",
+    ifIgnored: "They stay under Others set aside, where somebody has to look for them.",
+    summary: "Measured 2027-01-01 on a phone folder of 2,122 photos: Claude looked at the 1,074 that no family group had. 61 show the family (7 of them good enough for Best) and 35 may. Most are from behind, in profile, tiny, blurred or half a face. matches() already adds neighbours in time of sure photos as perhaps; these 96 were not among them. A person detector would be a new model to ship. Measure the extra photos to check on the three judged sets first.",
+    files: ["app/core/family.py"],
+    createdAt: "2027-01-01",
+    updatedAt: "2027-01-01",
+  },
+  {
     id: "RANK-18",
     title: "Only the best: another person in the photo is another moment",
     name: "Don't drop a good photo because somebody else was photographed a minute later",
