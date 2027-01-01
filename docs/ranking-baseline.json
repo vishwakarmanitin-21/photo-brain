@@ -1,13 +1,10 @@
 {
  "date": "2027-01-01",
- "git_commit": "424f029",
- "scorer_fingerprint": "771e30a9b7cdf1a6",
+ "git_commit": "66520b9",
+ "scorer_fingerprint": "61878a32b9ec5dc5",
  "labels_fingerprint": "43b9b325d9d483dd",
  "photos_graded": 133,
- "accepted_regressions": [
-  "best_pick: 47.1% -> 41.9%",
-  "verdict_agreement: 60.9% -> 54.1%"
- ],
+ "accepted_regressions": [],
  "headline": {
   "final_check": 0.8387,
   "best_pick": 0.4194,

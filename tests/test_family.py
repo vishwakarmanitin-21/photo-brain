@@ -137,6 +137,24 @@ class WhichPhotosTests(unittest.TestCase):
         self.assertNotIn("p11", matches)
         self.assertNotIn("p12", matches)
 
+    def test_an_unknown_face_among_mostly_family_may_be_theirs(self):
+        for guests, expected in ((1, True), (6, False)):        # at home, and at a party
+            crowd = Crowd()
+            for n in range(4):
+                crowd.add("mum", at=100_000 + 60 * n)
+            for n in range(guests):
+                crowd.add(f"g{n}", at=100_030 + 10 * n)
+            unknown = crowd.add("turned away", at=100_200)
+            later = crowd.add("a stranger", at=100_900)
+            view = crowd.add(at=100_100, phash=FAR_LOOKS[4])
+            looked = crowd.look()
+            mum = {p.number for p in looked.people if len(p.photo_ids) >= 4}
+            found = looked.matches(mum)
+            self.assertEqual(expected, unknown.id in found, f"{guests} guests")
+            self.assertFalse(found[unknown.id].sure if expected else False)
+            self.assertNotIn(later.id, found)
+            self.assertNotIn(view.id, found)        # nobody in it and another scene
+
     def test_somebody_fairly_like_family_is_not_ruled_out(self):
         crowd = _party()
         crowd.between("mum", "side-on", 0.55)

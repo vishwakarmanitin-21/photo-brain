@@ -40,9 +40,14 @@ _MAY_BE_NOBODY_ELSE = 0.28
 _SOMEBODY = 3       # photos somebody must be in to count as "somebody else"
 
 # A shot this close before or after one of the family, and this alike, probably has
-# them too: turned away, hidden, or too small to find.
-_NEIGHBOUR_SECONDS = 10
-_NEIGHBOUR_ALIKE = 16
+# them too: turned away, hidden, or too small to find. And a face nobody recognised is
+# probably theirs if most people photographed in those minutes were family; at a wedding
+# they are not. In a phone's 2,100 photos the two find 27 of the 93 that the faces alone
+# missed and that show the family or may do, and 24 others to look at.
+_NEIGHBOUR_SECONDS = 20
+_NEIGHBOUR_ALIKE = 24
+_AROUND_SECONDS = 300
+_MOSTLY_FAMILY = 0.5
 
 _COMPARED = 200     # of somebody's faces, evenly spread over the folder; more adds only time
 
@@ -351,7 +356,7 @@ class FolderPeople:
         who = self._who_is_in(surely)
         result = {self._photos[n].id: FamilyMatch(True, faces, frozenset(who[n])) for n, faces in sure.items()}
         result.update((self._photos[n].id, FamilyMatch(False, faces)) for n, faces in maybe.items())
-        for photo in self._neighbours(sure):
+        for photo in self._neighbours(sure) + self._unknown_among_family(sure):
             result.setdefault(photo.id, FamilyMatch(False))
         return result
 
@@ -401,5 +406,23 @@ class FolderPeople:
                 if abs(taken - other_taken) <= _NEIGHBOUR_SECONDS and other.phash
                 and hamming_distance(photo.phash, other.phash) <= _NEIGHBOUR_ALIKE]
             if near or photo.cluster_id in clusters:
+                found.append(photo)
+        return found
+
+    def _unknown_among_family(self, sure: Mapping[int, object]) -> list[Photo]:
+        """Photos with somebody unknown, taken while mostly family was photographed."""
+        with_people = sorted((taken, number in sure) for number, photo in enumerate(self._photos)
+                             if (number in sure or photo.faces) and (taken := _seconds(photo)) is not None)
+        times = np.array([taken for taken, _ in with_people])
+        family_before = np.concatenate([[0], np.cumsum([is_family for _, is_family in with_people])])
+        found = []
+        for number, photo in enumerate(self._photos):
+            taken = _seconds(photo)
+            if number in sure or photo.is_video or not photo.faces or taken is None:
+                continue
+            first = np.searchsorted(times, taken - _AROUND_SECONDS)
+            last = np.searchsorted(times, taken + _AROUND_SECONDS, side="right")
+            family = family_before[last] - family_before[first]
+            if family and family >= _MOSTLY_FAMILY * (last - first - 1):    # without itself
                 found.append(photo)
         return found

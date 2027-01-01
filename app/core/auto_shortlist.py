@@ -9,10 +9,11 @@ eyes, unusable exposure. The overall score only chooses between shots of the sam
 moment, except at the strictest level.
 """
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
-from typing import Iterable, Mapping, NamedTuple, Optional
+from typing import Iterable, Mapping, NamedTuple, Optional, Sequence
 
 from app.core.clutter import is_screenshot, name_clutter
 from app.core.family import FamilyMatch, judge_family_photo, judge_people
@@ -82,10 +83,18 @@ _CROWD_SEEN = 0.75
 
 _FACES_BLURRED = "Faces blurred"
 BLANK = "Shows nothing"
+_TOO_SHORT = "Too short, probably an accident"
+_IN_TRASH = "Deleted on the phone before"       # Android keeps such files for 30 days,
+_TRASH_NAME = ".trashed-"                       # with this before their name
 EXACT_COPY = "Exact copy"
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
+NEAR_FAMILY = "Filmed when your family was there"
 MAY_BE_FAMILY = "May be your family"
+
+# A video without a known face, this close to a photo or video of the family, often shows
+# them from behind: 21 of 48 such phone videos did.
+_FILMED_NEAR_SECONDS = 300
 
 # A shot this close to the one it lost to was nearly a coin toss.
 _CLOSE_CALL_GAP = 0.02
@@ -110,8 +119,10 @@ def find_fault(photo: Photo) -> Optional[str]:
         if photo.brightness > 220:
             return "Too bright"
         return "Blurry"
+    if photo.filename.lower().startswith(_TRASH_NAME):
+        return _IN_TRASH
     if photo.is_video:
-        return "Too short, probably an accident" if photo.duration < ACCIDENT_SECONDS else None
+        return _TOO_SHORT if photo.duration < ACCIDENT_SECONDS else None
     if photo.face_count > 0 and 0.0 < photo.face_sharpness < _SOFT_FACE:
         return _FACES_BLURRED
     if (0 < photo.face_count <= _EYES_MAX_FACES and 0.0 < photo.eyes_open_score < _SHUT_EYES
@@ -122,7 +133,7 @@ def find_fault(photo: Photo) -> Optional[str]:
 
 def find_family_fault(photo: Photo, match: FamilyMatch) -> Optional[str]:
     """What is wrong with a photo of the family. How the others look doesn't matter."""
-    if is_low_quality(photo) or not match.faces:
+    if is_low_quality(photo) or not match.faces or photo.filename.lower().startswith(_TRASH_NAME):
         return find_fault(photo)
     if all(0.0 < face.sharpness < _SOFT_FAMILY for face in match.faces):
         return "Family blurred"
@@ -341,7 +352,9 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
     clutter = {p.id for p in everything if _is_clutter(p, family)}
     photos = [p for p in everything if not p.is_video and p.id not in clutter]
     outings = {p.event_id for p in everything if family is not None and p.exif_datetime and p.id in family}
-    result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None})
+    times = sorted(t for p in everything if family is not None and p.id in family and family[p.id].sure
+                   and (t := _taken_at(p)) is not None)
+    result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None}, times)
     result.update({p.id: Suggestion(Verdict.ARCHIVE, name_clutter(p.filepath), clutter=True)
                    for p in everything if p.id in clutter})
     moments = _Moments(rules, family)
@@ -446,12 +459,13 @@ def _is_clutter(photo: Photo, family: Optional[Mapping[str, FamilyMatch]]) -> bo
 
 
 def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMatch]],
-                    outings: set[str]) -> dict[str, Suggestion]:
+                    outings: set[str], family_times: Sequence[float]) -> dict[str, Suggestion]:
     """Keep every video but copies, accidents, those that show nothing and, with `family`,
     those without them. Which of two different videos is better is for the user to say.
 
     In a video people are often far away or turned round. If somebody unknown is in one
-    taken on an outing (event) the family was on, the user is asked to look.
+    taken on an outing (event) the family was on, or anything was filmed within minutes
+    of them, the user is asked to look. However short, a video with them is no accident.
     """
     result: dict[str, Suggestion] = {}
     kept: dict[str, Photo] = {}     # group, or content -> the copy that is kept
@@ -468,15 +482,27 @@ def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMat
         kept.update({key: video for key in (video.sha256, video.cluster_id) if key})
         fault = find_fault(video)
         if family is not None and match is None:
-            perhaps = bool(video.faces) and video.event_id in outings and not fault
-            result[video.id] = Suggestion(Verdict.ARCHIVE, PERHAPS_FAMILY if perhaps else NOT_FAMILY, check=perhaps)
-        elif fault:
+            reason = NOT_FAMILY
+            if not fault and video.faces and video.event_id in outings:
+                reason = PERHAPS_FAMILY
+            elif not fault and _is_near(_taken_at(video), family_times):
+                reason = NEAR_FAMILY
+            result[video.id] = Suggestion(Verdict.ARCHIVE, reason, check=reason != NOT_FAMILY)
+        elif fault and not (fault == _TOO_SHORT and match is not None and match.sure):
             result[video.id] = Suggestion(Verdict.ARCHIVE, fault, check=True)
         elif match is not None and not match.sure:
             result[video.id] = Suggestion(Verdict.KEEP, MAY_BE_FAMILY, check=True)
         else:
             result[video.id] = Suggestion(Verdict.KEEP, "Video")
     return result
+
+
+def _is_near(taken: Optional[float], times: Sequence[float]) -> bool:
+    """Whether one of the sorted `times` is within minutes of `taken`."""
+    if taken is None:
+        return False
+    after = bisect_left(times, taken - _FILMED_NEAR_SECONDS)
+    return after < len(times) and times[after] <= taken + _FILMED_NEAR_SECONDS
 
 
 def _drop_weakest(ranked: list[Photo], result: dict[str, Suggestion], share: float) -> None:

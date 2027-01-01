@@ -788,7 +788,7 @@ def _analyze_video(filepath: str, with_prints: bool) -> dict:
     seen in other frames is added to its faces, so the user's family is found there too."""
     tell_apart = with_prints or can_match_faces()
     looks = []
-    for _, at, frame in video.frames(filepath):
+    for _, at, frame in video.frames(filepath, video.frames_for_people(video.length_of(filepath))):
         look = _analyze_picture(frame, filepath, tell_apart)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         look["still_at"] = at

@@ -3,6 +3,7 @@ import os
 import struct
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -14,7 +15,7 @@ from PySide6.QtCore import QThreadPool
 from PySide6.QtWidgets import QApplication
 
 from app.core import faces, video
-from app.core.auto_shortlist import NOT_FAMILY, PERHAPS_FAMILY, Amount, suggest
+from app.core.auto_shortlist import NEAR_FAMILY, NOT_FAMILY, PERHAPS_FAMILY, Amount, suggest
 from app.core.family import FamilyMatch
 from app.core.models import Face, Photo, Verdict
 from app.core.pipeline import AnalysisOptions, analyze
@@ -184,6 +185,37 @@ class DecidingTests(unittest.TestCase):
         self.assertEqual((Verdict.ARCHIVE, PERHAPS_FAMILY, True),
                          (found["from behind"].verdict, found["from behind"].reason, found["from behind"].check))
         self.assertEqual([NOT_FAMILY] * 2, [found[i].reason for i in ("sunset", "elsewhere")])
+
+    def test_what_was_filmed_within_minutes_of_the_family_is_asked_about(self):
+        videos = [_video("mum", event_id="trip", exif_datetime="2026-11-30T10:00:00"),
+                  _video("before", event_id="trip", exif_datetime="2026-11-30T09:55:30"),
+                  _video("after", event_id="trip", exif_datetime="2026-11-30T10:04:30"),
+                  _video("dark", event_id="trip", exif_datetime="2026-11-30T10:01:00", brightness=4.0),
+                  _video("later", event_id="trip", exif_datetime="2026-11-30T10:06:00"),
+                  _video("no date", event_id="trip")]
+        found = suggest(videos, family={"mum": FamilyMatch(True)})
+        for name in ("before", "after"):
+            self.assertEqual((Verdict.ARCHIVE, NEAR_FAMILY, True), (found[name].verdict, found[name].reason, found[name].check))
+        self.assertEqual([NOT_FAMILY] * 3, [found[i].reason for i in ("dark", "later", "no date")])
+
+    def test_a_short_video_of_the_family_is_no_accident(self):
+        videos = [_video("mum", duration=1.2), _video("maybe", duration=1.2), _video("pocket", duration=1.2, brightness=4.0)]
+        found = suggest(videos, family={"mum": FamilyMatch(True), "maybe": FamilyMatch(False), "pocket": FamilyMatch(True)})
+        self.assertEqual((Verdict.KEEP, "Video", False), (found["mum"].verdict, found["mum"].reason, found["mum"].check))
+        self.assertEqual([(Verdict.ARCHIVE, True)] * 2, [(found[i].verdict, found[i].check) for i in ("maybe", "pocket")])
+
+    def test_what_the_phone_had_in_its_trash_is_not_kept_unasked(self):
+        good = _video("good")
+        for name in (".trashed-1797532391-VID_20261010_200516.mp4", ".trashed-1797532391-IMG_20261010_200516.jpg"):
+            old = replace(_video("old", quality_score=0.9), filepath=f"C:/x/{name}", filename=name)
+            for family in (None, {"good": FamilyMatch(True), "old": FamilyMatch(True)}):
+                found = suggest([good, old], family=family)
+                self.assertEqual((Verdict.ARCHIVE, True), (found["old"].verdict, found["old"].check))
+                self.assertIn("Deleted on the phone before", found["old"].reason)
+                self.assertEqual(Verdict.KEEP, found["good"].verdict)
+
+    def test_long_videos_are_searched_for_people_more_often(self):
+        self.assertEqual([8, 8, 8, 15, 24, 24], [video.frames_for_people(s) for s in (0.0, 5.0, 32.0, 60.0, 96.0, 3600.0)])
 
     def test_a_video_never_replaces_a_photo(self):
         photo = Photo("p", "C:/x/p.jpg", "p.jpg", 1, phash="0" * 16, sharpness=50, brightness=120, quality_score=0.4,

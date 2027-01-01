@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Iterable, Mapping, Optional
 
-from app.core.auto_shortlist import EXACT_COPY, NOT_FAMILY, PERHAPS_FAMILY, Suggestion
+from app.core.auto_shortlist import EXACT_COPY, NEAR_FAMILY, NOT_FAMILY, PERHAPS_FAMILY, Suggestion
 from app.core.companions import Companions, renamed_like
 from app.core.models import Photo, Verdict
 from app.util.paths import copy_no_overwrite, extended_path
@@ -60,7 +60,7 @@ def _group_of(photo: Photo, suggestion: Optional[Suggestion], wanted: set[Group]
         return Group.CHECK
     if kept:
         return Group.BEST if Group.BEST in wanted else None
-    if suggestion is not None and suggestion.reason == PERHAPS_FAMILY:
+    if suggestion is not None and suggestion.reason in (PERHAPS_FAMILY, NEAR_FAMILY):
         return None
     return Group.REST if Group.REST in wanted else None
 
