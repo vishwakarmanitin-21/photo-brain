@@ -125,6 +125,27 @@
 //   anything else (summary, progress, files ...) is shown under "Technical details"
 const ITEMS = [
   {
+    id: "UX-40",
+    title: "The first click on Find my best photos is lost after a folder was pasted in another spelling",
+    name: "The start button works at the first click",
+    status: "shipped",
+    shippedAt: "2027-01-01",
+    shippedBy: "version 1.0.2",
+    shipNote: "The click took the focus from the folder box, the box compared the text letter by letter with the folder already taken, and counted it again; that disabled the button under the click. Now it is compared as a path. A second click always worked, and a folder chosen with the button was never affected. In 1.0.1 and all versions before it.",
+    priority: "P3",
+    severity: "Low",
+    category: "ux",
+    kind: "bug",
+    effort: "XS (~1 hour)",
+    plainSummary: "If a folder is pasted with a slash at the end or with / instead of \\, the first click on the start button does nothing.",
+    benefit: "The button always works at once.",
+    ifIgnored: "People who paste folders think that the program hangs.",
+    summary: "Found 2027-01-01 while testing the 1.0.2 build with a folder written with forward slashes.",
+    files: ["app/ui/setup_view.py", "tests/test_setup_view.py"],
+    createdAt: "2027-01-01",
+    updatedAt: "2027-01-01",
+  },
+  {
     id: "UX-39",
     title: "The date under a photo has no year",
     name: "Dates with their year",
