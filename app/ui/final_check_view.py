@@ -32,7 +32,7 @@ from app.ui.wrap_layout import WrapLayout
 _AMOUNT_TEXT = {
     Amount.MORE: ("Keep more", "Sets aside only near-identical shots taken seconds apart"),
     Amount.BALANCED: ("Balanced", "Keeps the best shot of each moment and sets aside faulty ones"),
-    Amount.BEST: ("Only the best", "Keeps only the strongest shots, at least one from every event"),
+    Amount.BEST: ("Only the best", "Keeps only the strongest shots of every event"),
 }
 
 ZOOMS = (75, 90, 100, 110, 125, 150, 175, 200)      # percent

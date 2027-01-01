@@ -118,6 +118,31 @@ class EverybodySeenTests(unittest.TestCase):
         self.assertEqual({"few"}, kept)
 
 
+class TakingTurnsTests(unittest.TestCase):
+    """Only the best, on an outing: everybody poses in front of the same view, one after the other."""
+
+    def _keeps(self, first, second, look=LOOK_B, amount=Amount.BEST):
+        photos = [_photo("a", 0, 0.8), _photo("b", 40, 0.7, look), _photo("weak", 4000, 0.5),
+                  _photo("weaker", 8000, 0.45)]
+        family = {"a": FamilyMatch(True, people=frozenset(first)), "b": FamilyMatch(True, people=frozenset(second)),
+                  "weak": FamilyMatch(True), "weaker": FamilyMatch(True)}
+        return {i for i, s in suggest(photos, amount, family).items() if s.verdict == Verdict.KEEP}
+
+    def test_other_people_are_another_moment(self):
+        self.assertEqual({"a", "b"}, self._keeps({"Papa", "Mom"}, {"Son"}))
+        self.assertEqual({"a", "b"}, self._keeps({"Papa", "Mom", "Son"}, {"Son"}))
+
+    def test_the_same_people_are_one_moment(self):
+        self.assertNotIn("b", self._keeps({"Son"}, {"Son"}))
+
+    def test_other_people_in_the_same_picture_are_one_moment(self):
+        # Somebody was not recognised in one of two shots of the same scene.
+        self.assertNotIn("b", self._keeps({"Papa", "Mom"}, {"Papa"}, LOOK_A2))
+
+    def test_not_knowing_who_is_in_it_changes_nothing(self):
+        self.assertNotIn("b", self._keeps({"Son"}, set()))
+
+
 class FacesDecideTests(unittest.TestCase):
     """Within one moment the shot in which the people look best is kept, for everyone too."""
     CLEAR = dict(main=True, sharpness=120.0, eyes_open=0.9, frontal=0.8)

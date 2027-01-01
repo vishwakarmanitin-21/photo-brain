@@ -54,6 +54,7 @@ class FamilyMatch:
     """What a photo has to do with the family. No match at all means: not in it."""
     sure: bool
     faces: tuple[Face, ...] = ()    # the family's faces in it, if they were found
+    people: frozenset[str] = frozenset()    # who is surely in it; empty if not known
 
 
 @dataclass(frozen=True)
@@ -347,7 +348,8 @@ class FolderPeople:
         surely = np.isin(self._groups, list(chosen))
         sure = self._by_photo(surely)
         maybe = {n: faces for n, faces in self._by_photo(self._may_be(chosen, surely)).items() if n not in sure}
-        result = {self._photos[n].id: FamilyMatch(True, faces) for n, faces in sure.items()}
+        who = self._who_is_in(surely)
+        result = {self._photos[n].id: FamilyMatch(True, faces, frozenset(who[n])) for n, faces in sure.items()}
         result.update((self._photos[n].id, FamilyMatch(False, faces)) for n, faces in maybe.items())
         for photo in self._neighbours(sure):
             result.setdefault(photo.id, FamilyMatch(False))
@@ -364,6 +366,15 @@ class FolderPeople:
         return ~surely & (np.isin(self._groups, list(self._probably_family(chosen)))
                           | (like_family >= _MAY_BE)
                           | ((like_family >= _MAY_BE_NOBODY_ELSE) & ~somebody_else))
+
+    def _who_is_in(self, wanted: np.ndarray) -> dict[int, set[str]]:
+        """Who these faces are, by photo. One person is often several groups, and a name joins them."""
+        found: dict[int, set[str]] = defaultdict(set)
+        for i in np.flatnonzero(wanted):
+            group = int(self._groups[i])
+            known = self._known_as(group)
+            found[self._photo_of[i]].add(known.name if known and known.name else str(group))
+        return found
 
     def _by_photo(self, wanted: np.ndarray) -> dict[int, tuple[Face, ...]]:
         found: dict[int, list[Face]] = defaultdict(list)

@@ -399,6 +399,22 @@ class FamilyShortlistTests(unittest.TestCase):
         self.assertEqual((Verdict.KEEP, True), (result["q"].verdict, result["q"].check))
         self.assertEqual("May be your family", result["q"].reason)
 
+    def test_only_the_best_sets_them_aside_but_still_shows_them(self):
+        photo = Crowd().add("x")
+        result = suggest([photo], Amount.BEST, {photo.id: FamilyMatch(False)})[photo.id]
+        self.assertEqual((Verdict.ARCHIVE, True, "May be your family"), (result.verdict, result.check, result.reason))
+
+    def test_a_match_says_who_is_in_the_photo(self):
+        elsewhere, crowd = Crowd(), Crowd()
+        known = [KnownPerson(n, True, np.stack([elsewhere.face(who) for _ in range(20)]), who)
+                 for n, who in enumerate(("mum", "dad"), 1)]
+        crowd._directions = elsewhere._directions
+        for names in (("mum", "dad"), ("mum",), ("mum",), ("dad",), ("dad",)):
+            crowd.add(*names)
+        found = crowd.look(known)
+        matches = found.matches(found.family())
+        self.assertEqual([{"mum", "dad"}, {"mum"}, {"dad"}], [set(matches[p].people) for p in ("p0", "p1", "p3")])
+
     def test_a_known_person_left_out_is_not_perhaps_family(self):
         elsewhere, crowd = Crowd(), Crowd()
         known = [KnownPerson(n, True, np.stack([elsewhere.face(who) for _ in range(20)]), who)

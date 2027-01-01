@@ -48,6 +48,11 @@ _RULES = {
     Amount.BALANCED: _Rules(window_seconds=60, alike=22, alike_later=16, drop_faulty=True, drop_below=0.0),
     Amount.BEST: _Rules(window_seconds=120, alike=64, alike_later=64, drop_faulty=True, drop_below=0.5),
 }
+# On an outing people take turns in front of the same view. Where any two shots within the
+# window are one moment, those of other family members still have to look alike for it.
+# Of 180 photos picked by eye from a phone folder, "only the best" then keeps 83 instead
+# of 62, and 25 instead of 19 of 40 from a wedding; it keeps a fifth of the family's photos.
+_OTHERS_ALIKE = _RULES[Amount.BALANCED]
 
 # WhatsApp removes the time from a picture, but its name gives the day and the order of
 # sending. Set by eye on 446 of them: all 14 pairs within these limits were repeats,
@@ -80,6 +85,7 @@ BLANK = "Shows nothing"
 EXACT_COPY = "Exact copy"
 NOT_FAMILY = "None of your family in it"
 PERHAPS_FAMILY = "Somebody in it, not recognised"
+MAY_BE_FAMILY = "May be your family"
 
 # A shot this close to the one it lost to was nearly a coin toss.
 _CLOSE_CALL_GAP = 0.02
@@ -179,8 +185,9 @@ def _sent_as(photo: Photo) -> Optional[tuple[str, int]]:
 class _Moments:
     """The kept shot of every moment, findable by time without comparing them all."""
 
-    def __init__(self, rules: _Rules):
+    def __init__(self, rules: _Rules, family: Optional[Mapping[str, FamilyMatch]] = None):
         self._rules = rules
+        self._people = {i: match.people for i, match in (family or {}).items() if match.people}
         self._by_slot: dict[int, list[tuple[float, Photo]]] = {}
         self._by_day: dict[str, list[tuple[int, Photo]]] = {}      # sent pictures without a time
 
@@ -223,14 +230,20 @@ class _Moments:
             and hamming_distance(photo.phash, other.phash) <= min(_SENT_ALIKE, self._rules.alike)]
 
     def _alike(self, a: Photo, b: Photo, seconds_apart: float) -> bool:
-        limit = self._rules.alike if seconds_apart <= _BURST_SECONDS else self._rules.alike_later
+        rules = _OTHERS_ALIKE if self._rules.alike >= 64 and self._shows_others(a, b) else self._rules
+        limit = rules.alike if seconds_apart <= _BURST_SECONDS else rules.alike_later
         if limit >= 64:
             return True
         return bool(a.phash and b.phash and hamming_distance(a.phash, b.phash) <= limit)
 
+    def _shows_others(self, a: Photo, b: Photo) -> bool:
+        ours, theirs = self._people.get(a.id), self._people.get(b.id)
+        return bool(ours and theirs and ours != theirs)
+
 
 def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules,
-                in_picture: Mapping[str, int]) -> dict[str, float]:
+                in_picture: Mapping[str, int],
+                family: Optional[Mapping[str, FamilyMatch]] = None) -> dict[str, float]:
     """How many of the people of its moment each photo shows, 0 to 1, by photo id.
 
     `people` is how many faces that matter each photo shows, `in_picture` how many it
@@ -240,7 +253,7 @@ def _share_seen(photos: list[Photo], people: Mapping[str, int], rules: _Rules,
     marked best in 30 instead of 27, and in 21 instead of 12 when keeping only the best
     (4 series labelled by the user, 30 by Claude).
     """
-    moments = _Moments(rules)
+    moments = _Moments(rules, family)
     groups: dict[str, int] = {}
     for photo in photos:
         moments.add(photo)
@@ -271,6 +284,10 @@ def suggest(photos: Iterable[Photo], amount: Amount = Amount.BALANCED,
     result, ranked = _suggest(list(photos), rules, family)
     if rules.drop_below > 0.0:
         _drop_weakest(ranked, result, rules.drop_below)
+        # Left over on a day without a sure photo of them: seldom among the best, so the user decides.
+        for photo in ranked:
+            if result[photo.id].verdict == Verdict.KEEP and result[photo.id].reason == MAY_BE_FAMILY:
+                result[photo.id] = replace(result[photo.id], verdict=Verdict.ARCHIVE)
     return result
 
 
@@ -327,7 +344,7 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
     result = _suggest_videos([p for p in everything if p.is_video], family, outings - {None})
     result.update({p.id: Suggestion(Verdict.ARCHIVE, name_clutter(p.filepath), clutter=True)
                    for p in everything if p.id in clutter})
-    moments = _Moments(rules)
+    moments = _Moments(rules, family)
     group_best: dict[str, Photo] = {}       # near-identical group -> its kept shot
     faulty: list[tuple[Photo, str]] = []
     score = {p.id: p.quality_score for p in photos} if family is None else {
@@ -345,7 +362,8 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
         judged,
         {p.id: sum(map(is_shown, main[p.id] if family is None else family[p.id].faces)) for p in judged},
         rules,
-        {p.id: sum(map(is_shown, p.faces)) for p in judged} if family is None else {})
+        {p.id: sum(map(is_shown, p.faces)) for p in judged} if family is None else {},
+        family)
     # Only for choosing within a moment; a photo that is perhaps of the family stays below zero.
     in_moment = {i: v * seen[i] if v > 0.0 else v for i, v in value.items()}
 
@@ -396,7 +414,7 @@ def _suggest(everything: list[Photo], rules: _Rules, family: Optional[Mapping[st
         else:
             unsure = match is not None and not match.sure
             result[photo.id] = Suggestion(
-                Verdict.KEEP, "May be your family" if unsure else "Best of its moment", check=unsure)
+                Verdict.KEEP, MAY_BE_FAMILY if unsure else "Best of its moment", check=unsure)
             stand_for_moment(photo)
 
     for photo, fault in faulty:
@@ -455,7 +473,7 @@ def _suggest_videos(videos: list[Photo], family: Optional[Mapping[str, FamilyMat
         elif fault:
             result[video.id] = Suggestion(Verdict.ARCHIVE, fault, check=True)
         elif match is not None and not match.sure:
-            result[video.id] = Suggestion(Verdict.KEEP, "May be your family", check=True)
+            result[video.id] = Suggestion(Verdict.KEEP, MAY_BE_FAMILY, check=True)
         else:
             result[video.id] = Suggestion(Verdict.KEEP, "Video")
     return result

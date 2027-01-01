@@ -1,67 +1,70 @@
 {
- "date": "2026-12-30",
- "git_commit": "f49ffd9",
- "scorer_fingerprint": "909688d376900598",
+ "date": "2027-01-01",
+ "git_commit": "424f029",
+ "scorer_fingerprint": "771e30a9b7cdf1a6",
  "labels_fingerprint": "43b9b325d9d483dd",
- "photos_graded": 151,
- "accepted_regressions": [],
+ "photos_graded": 133,
+ "accepted_regressions": [
+  "best_pick: 47.1% -> 41.9%",
+  "verdict_agreement: 60.9% -> 54.1%"
+ ],
  "headline": {
-  "final_check": 0.8529,
-  "best_pick": 0.4706,
-  "pairwise": 0.5969,
+  "final_check": 0.8387,
+  "best_pick": 0.4194,
+  "pairwise": 0.5802,
   "junk_caught": 0.0,
-  "junk_false_alarm": 0.0147,
-  "verdict_agreement": 0.6093,
-  "shortlist": 0.2
+  "junk_false_alarm": 0.0164,
+  "verdict_agreement": 0.5414,
+  "shortlist": 0.2162
  },
  "metrics": {
-  "photos_graded": 151,
+  "photos_graded": 133,
   "moments_graded": 36,
-  "series_graded": 36,
+  "series_graded": 34,
   "label_counts": {
-   "best": 40,
-   "keep": 28,
-   "redundant": 77,
+   "best": 37,
+   "keep": 24,
+   "redundant": 66,
    "junk": 6
   },
   "best_pick": {
-   "rate": 0.4706,
-   "hits": 16,
-   "series": 34,
-   "chance": 0.3383
+   "rate": 0.4194,
+   "hits": 13,
+   "series": 31,
+   "chance": 0.3484
   },
   "pairwise": {
-   "rate": 0.5969,
-   "pairs": 191
+   "rate": 0.5802,
+   "pairs": 162
   },
   "junk": {
    "caught_rate": 0.0,
    "caught": 0,
    "junk_total": 6,
-   "false_alarm_rate": 0.0147,
+   "false_alarm_rate": 0.0164,
    "wanted_flagged": 1,
-   "wanted_total": 68
+   "wanted_total": 61
   },
   "verdicts": {
-   "agreement_rate": 0.6093,
-   "wanted_set_aside": 8,
-   "unwanted_kept": 50
+   "agreement_rate": 0.5414,
+   "wanted_set_aside": 6,
+   "unwanted_kept": 54
   },
   "shortlist": {
-   "precision": 0.2,
+   "precision": 0.2162,
    "hits": 8,
-   "k": 40
+   "k": 37
   },
   "final_check": {
-   "best_kept_rate": 0.8529,
-   "hits": 29,
-   "series": 34,
-   "chance": 0.5456,
-   "kept": 66,
-   "photos": 151,
-   "kept_wanted": 44,
-   "wanted_total": 68,
-   "wanted_set_aside": 24
+   "best_kept_rate": 0.8387,
+   "hits": 26,
+   "series": 31,
+   "chance": 0.5807,
+   "kept": 65,
+   "photos": 133,
+   "kept_wanted": 40,
+   "wanted_total": 61,
+   "wanted_set_aside": 21
   },
   "suggestions": {
    "photos": 123,
