@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -189,6 +189,25 @@ class ScreenTests(unittest.TestCase):
             for card in rows.cards.values():
                 self.assertLessEqual(card.sizeHint().height(), card.height())
             self.assertEqual({m.id for m in view._rows_of}, {m.id for m in rows._order})
+
+    def test_the_date_has_its_year_and_its_row_fits_the_narrowest_card(self):
+        # Two tall phone pictures next to each other make the narrowest card there is.
+        photos = [_photo("a", 0, 0.700), _photo("b", 3, 0.695)]
+        with patch("app.ui.moment_rows.upright_size", return_value=QSize(1080, 2160)):
+            for width in (820, 1450):
+                for zoom in (100, 150):
+                    view = self._view(photos, width=width)
+                    view.set_zoom(zoom)
+                    self.app.processEvents()
+                    card = next(iter(view._rows.cards.values()))
+                    for _ in range(2):      # keeping one, then keeping all
+                        self.assertIn("2026", card._when.text())
+                        self.assertEqual("30 Nov 2026, 10:00", card._when.toolTip())
+                        # Without a screen the font is a much wider stand-in, and even the shortest words are too long.
+                        if card._head.minimumSize().width() > card.width() - 2 * 10:
+                            self.assertEqual(("30 Nov 2026", "Compare"), (card._when.text(), card._compare.text()))
+                        view._rows.keep_all_requested.emit(card.moment.id)
+                        card = next(iter(view._rows.cards.values()))
 
     def test_five_thousand_moments_open_and_scroll_quickly(self):
         photos = [_photo(f"m{m:04}-{s}", m * 900 + s, 0.8 - s / 100) for m in range(5000) for s in range(2)]

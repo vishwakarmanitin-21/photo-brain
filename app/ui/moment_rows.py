@@ -10,7 +10,6 @@ any size opens as fast as a small one. It shows and reports; the owner decides.
 """
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from statistics import median
 from typing import Callable, Mapping, Optional, Sequence
 
@@ -28,6 +27,7 @@ from app.ui import theme
 from app.ui.close_loader import Close, CloseLoader
 from app.ui.image_loading import upright_size
 from app.ui.photo_grid import ThumbLoader
+from app.ui.taken import day_text, taken_text
 
 _WIDE, _TALL = 230, 300 # height of a picture, by its shape, in a window of _USUAL_WIDTH
 _USUAL_WIDTH = 1450
@@ -44,13 +44,6 @@ _FACE = 58
 _FACE_GAP = 4
 _BIG_FACE = 76          # a face shown this large in the picture needs no cut-out
 _SPARE = 500            # pixels above and below the screen for which cards are built
-
-
-def _when(photo: Photo) -> str:
-    try:
-        return datetime.fromisoformat(photo.exif_datetime).strftime("%d %b, %H:%M").lstrip("0")
-    except (TypeError, ValueError):
-        return ""
 
 
 def _worse_faces(photos: Sequence[Photo], faces: Mapping[str, list[Optional[Face]]]) -> set[Face]:
@@ -227,7 +220,7 @@ class MomentCard(QFrame):
         self._compare = self._link("Compare large", "See these shots side by side, large (C)",
                                    lambda: rows.compare_requested.emit([s.picture.photo.id for s in self.shots]))
         self._all = self._link("", "", lambda: rows.keep_all_requested.emit(self.moment.id))
-        head = QHBoxLayout()
+        self._head = head = QHBoxLayout()
         head.setSpacing(6)
         head.addWidget(self._when)
         head.addWidget(self._mark)
@@ -245,6 +238,24 @@ class MomentCard(QFrame):
         layout.addStretch(1)
         self._more.setVisible(len(moment.shots) > places)
         self._fill()
+
+    def _fill_head(self, everything: bool) -> None:
+        """Date and buttons above the shots, in fewer words on a card too narrow for all."""
+        photos = self.moment.shots
+        when, day = taken_text(photos[0]), day_text(photos[0])
+        # How many there are is plain to see, unless some are on another page.
+        shown = f"{len(self.shots)} of {len(photos)} shots" if len(self.shots) < len(photos) else ""
+        room = self._rows.card_width(self.moment) - 2 * _PAD - 2
+        self._when.setToolTip(when)
+        for date, compare, best in ((when, "Compare large", "Keep only the best"),
+                                    (day, "Compare large", "Keep only the best"),
+                                    (day, "Compare", "Keep best")):
+            self._when.setText("  ·  ".join(text for text in (date, shown) if text))
+            self._compare.setText(compare)
+            self._all.setText(best if everything else "Keep all")
+            self._head.invalidate()
+            if self._head.minimumSize().width() <= room:
+                return
 
     def _link(self, text: str, tip: str, on_click: Callable) -> QPushButton:
         button = QPushButton(text)
@@ -297,17 +308,13 @@ class MomentCard(QFrame):
 
     def refresh(self) -> None:
         photos = self.moment.shots
-        when = _when(photos[0])
-        # How many there are is plain to see, unless some are on another page.
-        shown = f"{len(self.shots)} of {len(photos)} shots" if len(self.shots) < len(photos) else ""
-        self._when.setText("  ·  ".join(text for text in (when, shown) if text))
         left = len(photos) - 1 - (self._page + 1) * (self._places - 1)
         self._more.setText(f"Show {min(left, self._places - 1)} more" if left > 0 else "Back to the first")
         unsure = self._rows.is_unsure(self.moment)
         self._mark.setVisible(unsure)
         everything = all(p.verdict == Verdict.KEEP for p in photos)
-        self._all.setText("Keep only the best" if everything else "Keep all")
         self._all.setToolTip("Back to keeping one shot" if everything else f"Keep all {len(photos)} shots of this moment")
+        self._fill_head(everything)
         for shot in self.shots:
             shot.show_decision(self._rows.reason_of(shot.picture.photo), self._rows.who_of(shot.picture.photo))
         line = theme.hairline(self.palette()).name()
@@ -530,6 +537,9 @@ class MomentRows(QAbstractScrollArea):
             width = min(max(_NARROWEST * self.zoom, height * shape), (room - 2 * _PAD - 2 - _GAP) / 2)
             box = QSize(round(width), round(min(height, width / shape + 10)) if width < height * shape else round(height))
             self._sizes[moment.id] = box, max(2, (room - 2 * _PAD - 2 + _GAP) // (box.width() + _GAP))
+
+    def card_width(self, moment: Moment) -> int:
+        return self._card_size(moment).width()
 
     def _card_size(self, moment: Moment) -> QSize:
         """With the height of everything in it."""

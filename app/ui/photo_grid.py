@@ -5,7 +5,6 @@ thread and newest request first, so scrolling never waits for the disk. The grid
 shows and reports; whoever owns it decides what a click means.
 """
 from collections import OrderedDict
-from datetime import datetime
 from typing import Callable, Optional
 
 from PySide6.QtCore import (
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemD
 from app.core.models import Photo, Verdict
 from app.core.video import length_text
 from app.ui.close_loader import CloseLoader
+from app.ui.taken import day_text, taken_text
 from app.ui.theme import BODY_PT, MARK_COLOR, ON_MARK, SMALL_PT, VERDICT_COLOR, VERDICT_LABEL, accent, hairline, muted
 
 PhotoRole = Qt.UserRole + 1
@@ -137,15 +137,8 @@ class PhotoListModel(QAbstractListModel):
             kind = f"video of {length_text(photo.duration)}, " if photo.is_video else ""
             return f"{photo.filename}, {kind}{VERDICT_LABEL[photo.verdict]}, {self._reason_of(photo)}{', please check' if self.is_unsure(photo) else ''}"
         if role == Qt.ToolTipRole:
-            return f"{photo.filename}\n{self._reason_of(photo)}"
+            return "\n".join(text for text in (photo.filename, taken_text(photo), self._reason_of(photo)) if text)
         return None
-
-
-def _time_text(photo: Photo) -> str:
-    try:
-        return datetime.fromisoformat(photo.exif_datetime).strftime("%d %b %H:%M").lstrip("0")
-    except (TypeError, ValueError):
-        return ""
 
 
 class PhotoTileDelegate(QStyledItemDelegate):
@@ -238,14 +231,20 @@ class PhotoTileDelegate(QStyledItemDelegate):
         painter.setPen(soft)
         painter.setFont(self._small_font)
         when = QRect(button.right() + 8, button.top(), reason_area.right() - button.right() - 8, button.height())
-        painter.drawText(when, Qt.AlignRight | Qt.AlignVCenter,
-                         self._small_metrics.elidedText(_time_text(photo), Qt.ElideRight, when.width()))
+        painter.drawText(when, Qt.AlignRight | Qt.AlignVCenter, self.when_text(photo, when.width()))
 
         painter.setPen(palette.color(QPalette.Text))
         painter.setFont(self._body_font)
         painter.drawText(reason_area, Qt.AlignLeft | Qt.AlignVCenter, self._body_metrics.elidedText(
             index.model().reason(photo), Qt.ElideRight, reason_area.width()))
         painter.restore()
+
+    def when_text(self, photo: Photo, room: int) -> str:
+        """Day, year and time; without the time where they don't all fit."""
+        for text in (taken_text(photo), day_text(photo)):
+            if self._small_metrics.horizontalAdvance(text) <= room:
+                return text
+        return self._small_metrics.elidedText(text, Qt.ElideRight, room)
 
     def _paint_mark(self, painter: QPainter, picture: QRect) -> None:
         text = "Please check"
