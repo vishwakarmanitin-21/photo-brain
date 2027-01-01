@@ -125,6 +125,26 @@
 //   anything else (summary, progress, files ...) is shown under "Technical details"
 const ITEMS = [
   {
+    id: "UX-39",
+    title: "The date under a photo has no year",
+    name: "Dates with their year",
+    status: "shipped",
+    shippedAt: "2027-01-01",
+    shippedBy: "c6d9d8c",
+    shipNote: "Asked for by Nitin. Every date in the final check has its year, such as 30 Nov 2026, 10:00: above similar shots and under single photos. Where there is no room the time goes, never the year; pointing at it shows all of it. On the narrowest cards the buttons say Compare and Keep best; that row was already 11 pixels too wide before. Checked with the real Windows fonts at 70, 100 and 150 percent zoom. NOT in 1.0.1, which was at Microsoft already: it comes with the next version.",
+    priority: "P2",
+    severity: "Medium",
+    category: "ux",
+    kind: "feature",
+    effort: "XS (~1 hour)",
+    plainSummary: "In a folder with photos of several years you can't tell which year a photo is from.",
+    benefit: "You see at once when a photo was taken.",
+    ifIgnored: "Old and new photos of the same day look as if they belong together.",
+    files: ["app/ui/taken.py", "app/ui/photo_grid.py", "app/ui/moment_rows.py", "tests/test_taken_ux39.py", "tests/test_moments_ux32.py"],
+    createdAt: "2027-01-01",
+    updatedAt: "2027-01-01",
+  },
+  {
     id: "RANK-17",
     title: "A blank photo (finger over the lens) is kept as a good one",
     name: "Set blank photos aside",
