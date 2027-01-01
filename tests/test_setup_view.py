@@ -77,6 +77,13 @@ class PastedFolderTests(unittest.TestCase):
         self.assertEqual(self.view._path_edit.text(), self.folder + os.sep)
         self.assertEqual(self.view._folder_path, self.folder)
 
+    def test_the_first_click_counts_however_the_folder_is_spelled(self):
+        # UX-40: the click takes the focus from the box; the folder must not be counted again then.
+        for text in (self.folder + os.sep, self.folder.replace(os.sep, "/"), f'"{self.folder}"'):
+            self._paste(text)
+            self.view._path_edit.editingFinished.emit()
+            self.assertTrue(self.view._scan_btn.isEnabled(), text)
+
     def test_half_a_path_and_a_whole_drive_wait(self):
         for text in (self.folder + "_not_there", os.path.splitdrive(self.folder)[0] + os.sep, "\\\\pc\\photos", "photos"):
             self.view._path_edit.setText(text)

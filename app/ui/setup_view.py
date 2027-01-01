@@ -206,7 +206,9 @@ class SetupView(theme.ThemedWidget):
     def _on_path_typed(self):
         """Accept a folder the user typed or pasted into the path box."""
         text = self._typed()
-        if text and text != self._folder_path:
+        # Compared as a path: the same folder in another spelling must not be counted again,
+        # because that disables the start button under the very click that left this box (UX-40).
+        if text and os.path.normpath(text) != self._folder_path:
             self._set_folder(text)
 
     def _typed(self) -> str:
